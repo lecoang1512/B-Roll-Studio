@@ -1,19 +1,60 @@
-name: test
-on: [push, pull_request]
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: {python-version: "3.12"}
-      - run: brew install ffmpeg
-        if: runner.os == 'macOS'
-      - run: choco install ffmpeg -y
-        if: runner.os == 'Windows'
-      - run: pip install -r requirements.txt pytest
+      - name: FFmpeg (có libx264 và vid.stab)
+        shell: pwsh
+        run: |
+          curl.exe -fL --retry 3 -o ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
+          Expand-Archive ffmpeg.zip ffmpeg-dl
+          $bin = (Get-ChildItem ffmpeg-dl -Recurse -Filter ffmpeg.exe).DirectoryName
+          $bin | Out-File -Append $env:GITHUB_PATH
+          "FFBIN=$bin" | Out-File -Append $env:GITHUB_ENV
+          if (-not (& "$bin\ffmpeg.exe" -hide_banner -filters | Select-String vidstabtransform)) { throw "FFmpeg thiếu vid.stab" }
+      - run: pip install -r requirements.txt -r requirements-ai.txt pyinstaller pytest
       - run: pytest -q
+      - name: Đóng gói EXE
+        run: >
+          pyinstaller --noconfirm --clean --windowed --onedir --name B-Roll-Studio
+          --icon assets/icon.ico --add-data "assets/icon.ico;assets"
+          --collect-all transformers --collect-all faster_whisper --collect-all ctranslate2 --collect-all sentencepiece
+          --copy-metadata tqdm --copy-metadata regex --copy-metadata requests --copy-metadata packaging
+          --copy-metadata filelock --copy-metadata numpy --copy-metadata tokenizers --copy-metadata huggingface-hub
+          --copy-metadata safetensors --copy-metadata pyyaml --copy-metadata torch
+          main.py
+      - name: Kèm FFmpeg và giấy phép
+        shell: pwsh
+        run: |
+          $app = "dist\B-Roll-Studio"
+          New-Item -ItemType Directory "$app\ffmpeg" | Out-Null
+          Copy-Item "$env:FFBIN\ffmpeg.exe","$env:FFBIN\ffprobe.exe" "$app\ffmpeg"
+          Copy-Item (Get-ChildItem ffmpeg-dl -Recurse -Include LICENSE,README.txt).FullName "$app\ffmpeg"
+          Copy-Item LICENSE $app
+      - name: Chạy thử AI thật bên trong file EXE
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\B-Roll-Studio\B-Roll-Studio.exe -ArgumentList "--selftest" -PassThru -Wait
+          Get-Content "$HOME\BRollStudio\selftest.txt"
+          if ($p.ExitCode -ne 0) { throw "EXE không chạy được AI" }
+      - name: Tạo bộ cài
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $v = python -c "from app.version import VERSION; print(VERSION)"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$v" packaging\installer.iss
+      - uses: actions/upload-artifact@v4
+        with: {name: B-Roll-Studio-Setup, path: Output/B-Roll-Studio-Setup.exe}
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with: {files: Output/B-Roll-Studio-Setup.exe}

@@ -4,9 +4,9 @@ from app.ai import models, planner, rooms, scenes
 
 VIDEO = {".mp4", ".mov", ".mkv", ".avi", ".m4v"}
 
-def auto_broll(t, folder, density, by_scene, report):
+def auto_broll(t, folders, density, by_scene, report):
         if True:
-            files = [str(p) for p in Path(folder).iterdir()
+            files = [str(p) for p in (q for d in folders for q in sorted(Path(d).iterdir()))
                      if p.suffix.lower() in VIDEO and str(p) != t.a_roll]
             if by_scene:
                 report("Đang xem không gian trong A-roll...", None)

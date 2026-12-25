@@ -1,3 +1,4 @@
+import sys, webbrowser
 import time
 from PySide6.QtCore import Qt, QTimer, QBuffer, QByteArray
 from PySide6.QtGui import QImage, QPixmap, QKeySequence, QShortcut
@@ -19,6 +20,7 @@ from app.preview.audio import load_pcm, peaks, playback_chunk
 from app.render.ffmpeg import render
 from app.ai.scenes import detect, smoothest
 from app.media import stabilize
+from app.media.join import join
 from app.render.xmeml import export_xml
 
 class Window(QMainWindow):
@@ -27,6 +29,7 @@ class Window(QMainWindow):
         self.setWindowTitle("B-Roll Studio"); self.setStyleSheet(QSS); self.resize(1100, 800)
         self.t = self.sink = self.buffer = self.ai = None
         self.readers, self.pcm, self.base, self.folder = {}, b"", 0, ""
+        self.folders = []
         self.history, self.future = [], []
         self.rate = 1
 
@@ -73,8 +76,8 @@ class Window(QMainWindow):
         page(panel("DỰ ÁN CỦA ANH (TỰ LƯU)", self.projects,
                    row(button("Mở dự án đã chọn", self.open_selected), button("Xoá dự án", self.delete_project), None)),
              panel("VIDEO NGƯỜI NÓI (A-ROLL)", self.a_label,
-                   row(button("Chọn A-roll", self.open_a), button("Mở dự án", self.open_project), None)),
-             panel("THƯ MỤC B-ROLL", self.b_label, row(button("Chọn thư mục", self.choose_folder), None)),
+                   row(button("Chọn A-roll (được nhiều file)", self.open_a), button("Mở dự án", self.open_project), None)),
+             panel("THƯ MỤC B-ROLL", self.b_label, row(button("+ Thêm thư mục", self.choose_folder), button("Bỏ hết", self.clear_folders), None)),
              row(None, button("Sang bước dựng  →", lambda: self.go(1), "primary")))
         self.pages.widget(0).layout().addStretch()
 
@@ -189,9 +192,12 @@ class Window(QMainWindow):
             b.setChecked(i == n)
 
     def choose_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Chọn thư mục B-roll")
-        if folder:
-            self.folder = folder; self.b_label.setText(folder)
+        folder = QFileDialog.getExistingDirectory(self, "Thêm thư mục B-roll")
+        if folder and folder not in self.folders:
+            self.folders.append(folder); self.b_label.setText("\n".join(self.folders))
+
+    def clear_folders(self):
+        self.folders = []; self.b_label.setText("Chưa chọn")
 
     def check_update(self):
         if not REPO:
@@ -200,6 +206,10 @@ class Window(QMainWindow):
             new = update.check()
             if not new:
                 return QMessageBox.information(self, "Cập nhật", "Anh đang dùng bản mới nhất")
+            if getattr(sys, "frozen", False):     # bản cài đặt: tải Setup.exe mới
+                if QMessageBox.question(self, "Cập nhật", f"Có bản {new[0]}. Mở trang tải?") == QMessageBox.Yes:
+                    webbrowser.open(f"https://github.com/{REPO}/releases/latest")
+                return
             if QMessageBox.question(self, "Cập nhật", f"Có bản {new[0]}. Tải và cài?") == QMessageBox.Yes:
                 update.install(new[1])
                 QMessageBox.information(self, "Cập nhật", "Đã cập nhật. Đóng và mở lại app.")
@@ -216,13 +226,22 @@ class Window(QMainWindow):
             QMessageBox.warning(self, "Lỗi", str(e))
 
     def open_a(self):
-        path = self.pick()
-        if path:
-            def load(report):
-                report("Đang nạp A-roll và sóng âm", None)
-                t = new_timeline(path)
-                return t, load_pcm(path)
-            self.run_job("Đang mở video", load, lambda r: self.use(*r))
+        paths = sorted(QFileDialog.getOpenFileNames(
+            self, "Chọn A-roll (giữ Ctrl/Cmd để chọn nhiều)", "", "Video (*.mp4 *.mov *.mkv *.avi *.m4v)")[0])
+        if not paths:
+            return
+        def load(report):
+            report("Đang nối A-roll" if len(paths) > 1 else "Đang nạp A-roll và sóng âm", None)
+            path = join(paths, lambda f: report("Đang nối A-roll", f)) if len(paths) > 1 else paths[0]
+            t = new_timeline(path)
+            t.fps = probe(paths[0])["fps"]
+            t.length = int(probe(path)["duration"] * t.fps)
+            report("Đang nạp sóng âm", None)
+            return t, load_pcm(path)
+        def done(result):
+            self.use(*result)
+            self.a_label.setText("\n".join(f"{n}. {p}" for n, p in enumerate(paths, 1)))
+        self.run_job("Đang mở video", load, done)
 
     def add_b(self):
         path = self.pick() if self.t else ""
@@ -259,7 +278,7 @@ class Window(QMainWindow):
             report("Đang mở dự án", None)
             t = project.load(path)
             return t, load_pcm(t.a_roll)
-        self.run_job("Đang mở dự án", load, lambda r: self.use(*r, path=path))
+        self.run_job("Đang mở dự án", load, lambda r: (self.use(*r, path=path), self.go(1)))
 
     def open_selected(self):
         item = self.projects.currentItem()
@@ -287,7 +306,6 @@ class Window(QMainWindow):
         self.autosave(); self.refresh_projects()
         self.bar.set(t, peaks(pcm, t.samples(t.length), max(4000, int(t.seconds(t.length) * 100))) if pcm else None); self.a_label.setText(t.a_roll)
         self.slider.setRange(0, t.length - 1); self.slider.setValue(0); self.show_frame(0)
-        self.go(1)
 
     def jump(self, index):
         self.stop(); self.slider.setValue(index)
@@ -364,16 +382,16 @@ class Window(QMainWindow):
     def auto_broll(self):
         if not self.t or self.busy():
             return
-        if not self.folder:
+        if not self.folders:
             self.choose_folder()
-        if not self.folder:
+        if not self.folders:
             return
         by_scene = self.match.currentIndex() == 0
         need = "SigLIP 2 (khoảng 1,5 GB)" if by_scene else "Whisper small và SigLIP 2 (khoảng 2 GB)"
         ask = f"Lần đầu cần tải model {need} từ Hugging Face. Video không được gửi đi đâu. Tiếp tục?"
         if QMessageBox.question(self, "Tải model", ask) != QMessageBox.Yes:
             return
-        args = (self.t, self.folder, planner.DENSITY[self.density.currentText()], by_scene)
+        args = (self.t, list(self.folders), planner.DENSITY[self.density.currentText()], by_scene)
         self.run_job("Đang chuẩn bị AI", lambda report: auto_broll(*args, report), self.review)
 
     def review(self, items):

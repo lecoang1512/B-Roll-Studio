@@ -1,7 +1,7 @@
 """Kho dự án tự lưu, mỗi lần mở video mới là một dự án riêng."""
 import json, time
 from pathlib import Path
-from app.media import stabilize
+from app.media import stabilize, join
 
 ROOT = Path.home() / "BRollStudio" / "projects"
 
@@ -18,7 +18,8 @@ def entries() -> list[Path]:
 
 def used(path: Path) -> set[Path]:
     try:
-        return {Path(c["path"]) for c in json.loads(path.read_text(encoding="utf-8"))["broll"]}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {Path(c["path"]) for c in data["broll"]} | {Path(data.get("a_roll", ""))}
     except (OSError, ValueError, KeyError):
         return set()
 
@@ -28,5 +29,5 @@ def delete(path: str) -> None:
     Path(path).unlink(missing_ok=True)
     others = set().union(*(used(p) for p in entries()))
     for f in mine - others:
-        if f.parent == stabilize.CACHE:
+        if f.parent in (stabilize.CACHE, join.CACHE):
             f.unlink(missing_ok=True)

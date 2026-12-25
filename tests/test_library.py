@@ -17,3 +17,15 @@ def test_delete_keeps_shared_and_source(tmp_path, monkeypatch):
     assert first != second and len(library.entries()) == 2
     library.delete(first)
     assert not own.exists() and shared.exists() and source.exists() and len(library.entries()) == 1
+
+def test_join_two_a_rolls(tmp_path, monkeypatch):
+    from app.media import join
+    from app.media.probe import probe
+    from tests.test_sync import make
+    monkeypatch.setattr(join, "CACHE", tmp_path / "j")
+    make(tmp_path / "a.mp4", 30, 3); make(tmp_path / "b c'd.mp4", 30, 4); make(tmp_path / "k.mp4", 25, 3)
+    out = join.join([str(tmp_path / "a.mp4"), str(tmp_path / "b c'd.mp4")])
+    assert abs(float(probe(out)["duration"]) - 7) < 0.15
+    import pytest
+    with pytest.raises(ValueError):
+        join.join([str(tmp_path / "a.mp4"), str(tmp_path / "k.mp4")])
