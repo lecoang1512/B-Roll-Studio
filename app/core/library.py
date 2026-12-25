@@ -1,5 +1,5 @@
 """Kho dự án tự lưu, mỗi lần mở video mới là một dự án riêng."""
-import json, time
+import hashlib, json, subprocess, time
 from pathlib import Path
 from app.media import stabilize, join
 
@@ -22,6 +22,28 @@ def used(path: Path) -> set[Path]:
         return {Path(c["path"]) for c in data["broll"]} | {Path(data.get("a_roll", ""))}
     except (OSError, ValueError, KeyError):
         return set()
+
+def rename(path: str, name: str) -> str:
+    name = "".join(c for c in name if c not in '\\/:*?"<>|').strip(" .")
+    if not name:
+        raise ValueError("Tên không hợp lệ")
+    target = Path(path).with_name(name + ".brs")
+    if target != Path(path) and target.exists():
+        raise ValueError("Đã có dự án tên này")
+    Path(path).rename(target)
+    return str(target)
+
+def thumbnail(path: Path) -> str:
+    try:
+        video = Path(json.loads(Path(path).read_text(encoding="utf-8"))["a_roll"])
+        out = ROOT.parent / "thumbs" / (hashlib.sha1(str(video).encode()).hexdigest()[:12] + ".jpg")
+        if not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(video), "-frames:v", "1",
+                            "-vf", "scale=192:-2", str(out)], capture_output=True, timeout=20)
+        return str(out)
+    except Exception:
+        return ""
 
 def delete(path: str) -> None:
     """Xoá dự án và bản chống rung không dự án nào khác dùng. Video gốc giữ nguyên."""

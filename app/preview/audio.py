@@ -35,6 +35,13 @@ def load_pcm(path: str) -> bytes:
         mix[:len(x)] += x
     return np.clip(mix, -32768, 32767).astype(np.int16).tobytes()
 
+def edit_pcm(pcm: bytes, t) -> bytes:
+    """Ghép tiếng theo các đoạn A-roll còn giữ."""
+    if not t.cuts or not pcm:
+        return pcm
+    return b"".join(pcm[t.samples(s) * 4:(t.samples(s) + t.samples(n)) * 4].ljust(t.samples(n) * 4, b"\0")
+                    for s, n in t.cuts)
+
 def playback_chunk(pcm: bytes, start: int, rate: int) -> bytes:
     """Đoạn tiếng phát từ mẫu `start`; rate âm là phát ngược, |rate| là tốc độ (tối đa 5 phút nguồn)."""
     x = np.frombuffer(pcm, dtype=np.int16).reshape(-1, 2)

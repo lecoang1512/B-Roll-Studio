@@ -55,8 +55,10 @@ def export_xml(t: Timeline, out: str) -> None:
 
     m = probe(t.a_roll)
     channels = min(m["channels"], 2) if m["has_audio"] else 0
-    v1, _ = clip(node(video, "track"), "a-v", t.a_roll, 0, t.length, 0, 0)
-    items = [(v1, "a-v", "video", 1)]
+    spans = list(t.spans())
+    main_track = node(video, "track")
+    linked = [[(clip(main_track, f"a-v{k}", t.a_roll, at, n, src, 0)[0], f"a-v{k}", "video", 1)]
+              for k, (at, src, n) in enumerate(spans, 1)]
     v2 = node(video, "track")
     for n, c in enumerate(t.broll, 1):
         item, bm = clip(v2, f"b-{n}", c.path, c.start, c.length, c.source_in, 0)
@@ -68,13 +70,16 @@ def export_xml(t: Timeline, out: str) -> None:
         p = node(effect, "parameter")
         node(p, "parameterid", "scale"); node(p, "name", "Scale"); node(p, "value", f"{scale:.3f}")
     for ch in range(1, channels + 1):
-        item, _ = clip(node(audio, "track"), f"a-a{ch}", t.a_roll, 0, t.length, 0, ch)
-        items.append((item, f"a-a{ch}", "audio", ch))
-    for item, *_ in items:                       # gắn hình với tiếng A-roll
-        for _, ref, kind, index in items:
-            link = node(item, "link")
-            node(link, "linkclipref", ref); node(link, "mediatype", kind)
-            node(link, "trackindex", index); node(link, "clipindex", 1)
+        track = node(audio, "track")
+        for k, (at, src, n) in enumerate(spans, 1):
+            item, _ = clip(track, f"a-a{ch}-{k}", t.a_roll, at, n, src, ch)
+            linked[k-1].append((item, f"a-a{ch}-{k}", "audio", ch))
+    for k, group in enumerate(linked, 1):        # gắn hình với tiếng của từng đoạn
+        for item, *_ in group:
+            for _, ref, kind, index in group:
+                link = node(item, "link")
+                node(link, "linkclipref", ref); node(link, "mediatype", kind)
+                node(link, "trackindex", index); node(link, "clipindex", k)
     with open(out, "wb") as f:
         f.write(b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n')
         ET.ElementTree(root).write(f, encoding="utf-8", xml_declaration=False)

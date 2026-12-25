@@ -10,11 +10,13 @@ def auto_broll(t, folders, density, by_scene, report):
                      if p.suffix.lower() in VIDEO and str(p) != t.a_roll]
             if by_scene:
                 report("Đang xem không gian trong A-roll...", None)
-                views = scenes.windows(t.a_roll)
+                views = [{**v, "start": a, "end": b} for v in scenes.windows(t.a_roll)
+                         for a, b in t.to_timeline(v["start"], v["end"])]
                 segments = []
             else:
                 report("Đang chép lời A-roll...", None)
-                segments = models.transcribe(t.a_roll)
+                segments = [(a, b, text) for begin, end, text in models.transcribe(t.a_roll)
+                            for a, b in t.to_timeline(begin, end)]
             found = []
             for n, path in enumerate(files, 1):
                 report(f"Đang chia cảnh {n}/{len(files)}", (n - 1) / len(files) * 0.8)

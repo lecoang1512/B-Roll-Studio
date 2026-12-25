@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QWidget
 class TimelineBar(QWidget):
     """Hàng trên: B-roll. Hàng dưới: sóng A-roll. Ctrl+lăn: thu phóng, lăn: cuộn."""
     seek = Signal(int)
+    moved = Signal(int, int)
 
     def __init__(self):
         super().__init__()
@@ -14,6 +15,7 @@ class TimelineBar(QWidget):
 
     def set(self, t, peaks):
         self.t, self.peaks, self.cache = t, peaks, {}
+        self.selected = self.drag = None
         self.offset, self.span = 0.0, float(t.length if t else 1)
         self.top = max(float(peaks.max()), 0.01) if peaks is not None else 1
         self.update()
@@ -67,13 +69,21 @@ class TimelineBar(QWidget):
         p.fillRect(self.rect(), QColor("#1e1f22"))
         if not self.t:
             return
+        k = self.width() / self.span
         x = max(0, min(int(self.x_of(self.pos)), self.width()))
         if self.peaks is not None:
             p.drawPixmap(0, 34, self.wave("#596066"))
             p.drawPixmap(0, 34, self.wave("#43e08b"), 0, 0, x, 82)
-        k = self.width() / self.span
-        for c in self.t.broll:
-            p.fillRect(QRectF(self.x_of(c.start), 4, max(c.length * k, 2), 26), QColor("#9b7bff"))
+        for i, (at, _, n) in enumerate(self.t.spans()):
+            if self.selected == ("a", i):
+                p.fillRect(QRectF(self.x_of(at), 34, n * k, 82), QColor(255, 255, 255, 50))
+            if at:
+                p.fillRect(QRectF(self.x_of(at) - 1, 34, 3, 82), QColor("#ff5d5d"))
+        for i, c in enumerate(self.t.broll):
+            start = self.drag[2] if self.drag and self.drag[0] == i else c.start
+            r = QRectF(self.x_of(start), 4, max(c.length * k, 2), 26)
+            p.fillRect(r, QColor("#c4adff" if self.selected == ("b", i) else "#9b7bff"))
+            p.setPen(QColor("#141516")); p.drawRect(r)
         p.fillRect(QRectF(self.x_of(self.pos), 0, 2, 120), Qt.white)
 
     def wheelEvent(self, e):
@@ -85,5 +95,29 @@ class TimelineBar(QWidget):
         e.accept()
 
     def mousePressEvent(self, e):
-        if self.t:
-            self.seek.emit(max(0, min(int(self.frame_at(e.position().x())), self.t.length - 1)))
+        if not self.t:
+            return
+        frame = max(0, min(int(self.frame_at(e.position().x())), self.t.length - 1))
+        self.selected, self.drag = None, None
+        if e.position().y() < 34:
+            for i, c in enumerate(self.t.broll):
+                if c.start <= frame < c.end:
+                    self.selected, self.drag = ("b", i), [i, frame - c.start, c.start]
+        else:
+            for i, (at, _, n) in enumerate(self.t.spans()):
+                if at <= frame < at + n:
+                    self.selected = ("a", i)
+        self.seek.emit(frame); self.update()
+
+    def mouseMoveEvent(self, e):
+        if self.drag:
+            c = self.t.broll[self.drag[0]]
+            self.drag[2] = max(0, min(int(self.frame_at(e.position().x())) - self.drag[1], self.t.length - c.length))
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag:
+            index, _, start = self.drag
+            self.drag = None
+            if start != self.t.broll[index].start:
+                self.moved.emit(index, start)

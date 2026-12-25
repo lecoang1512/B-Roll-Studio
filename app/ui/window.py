@@ -17,7 +17,10 @@ from app.core.timeline import Clip, SAMPLE_RATE
 from app.ui.timeline_bar import TimelineBar
 from app.media.probe import probe, new_timeline
 from app.preview.audio import load_pcm, peaks, playback_chunk
-from app.render.ffmpeg import render
+from app.render.ffmpeg import render, ASPECTS, HEIGHTS
+from app.preview.audio import edit_pcm
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QIcon
 from app.ai.scenes import detect, smoothest
 from app.media import stabilize
 from app.media.join import join
@@ -71,10 +74,12 @@ class Window(QMainWindow):
         self.pages = QStackedWidget(); main.addWidget(self.pages, 1)
 
         self.a_label = label("Chưa chọn", "muted"); self.b_label = label("Chưa chọn", "muted")
-        self.projects = QListWidget(); self.projects.setMinimumHeight(220)
+        self.thumbs = QCheckBox("Hiện thumbnail"); self.thumbs.setChecked(True)
+        self.thumbs.toggled.connect(lambda _: self.refresh_projects())
+        self.projects = QListWidget(); self.projects.setIconSize(QSize(96, 54)); self.projects.setMinimumHeight(220)
         self.projects.itemDoubleClicked.connect(lambda _: self.open_selected())
         page(panel("DỰ ÁN CỦA ANH (TỰ LƯU)", self.projects,
-                   row(button("Mở dự án đã chọn", self.open_selected), button("Xoá dự án", self.delete_project), None)),
+                   row(button("Mở dự án đã chọn", self.open_selected), button("Đổi tên", self.rename_project), button("Xoá dự án", self.delete_project), None, self.thumbs)),
              panel("VIDEO NGƯỜI NÓI (A-ROLL)", self.a_label,
                    row(button("Chọn A-roll (được nhiều file)", self.open_a), button("Mở dự án", self.open_project), None)),
              panel("THƯ MỤC B-ROLL", self.b_label, row(button("+ Thêm thư mục", self.choose_folder), button("Bỏ hết", self.clear_folders), None)),
@@ -87,7 +92,7 @@ class Window(QMainWindow):
         self.slider.valueChanged.connect(self.show_frame)
         self.slider.sliderPressed.connect(self.stop)
         self.slider.sliderReleased.connect(lambda: self.show_frame(self.slider.value()))
-        self.bar = TimelineBar(); self.bar.seek.connect(self.jump)
+        self.bar = TimelineBar(); self.bar.seek.connect(self.jump); self.bar.moved.connect(self.move_clip)
         self.time = label("00:00 / 00:00", "muted")
         self.density = QComboBox(); self.density.addItems(planner.DENSITY); self.density.setCurrentText("Vừa")
         self.match = QComboBox(); self.match.addItems(["Cảnh đang đứng", "Lời nói"])
@@ -96,7 +101,7 @@ class Window(QMainWindow):
         left.addWidget(panel("PHÁT LẠI", row(
             button("▶  Phát / Dừng", self.toggle), button("‹ Khung", lambda: self.frame_step(-1)),
             button("Khung ›", lambda: self.frame_step(1)), self.time, None,
-            button("↶ Hoàn tác", self.undo), button("↷ Làm lại", self.redo),
+            button("✂ Cắt (C)", self.cut), button("↶ Hoàn tác", self.undo), button("↷ Làm lại", self.redo),
             label("✓ Tự lưu", "muted")),
             row(label("J: phát ngược · K: dừng · L: tua x2 · Space: phát/dừng", "muted"), None,
                 button("−", lambda: self.bar.zoom(1 / 1.5)), button("+", lambda: self.bar.zoom(1.5)),
@@ -124,9 +129,22 @@ class Window(QMainWindow):
         for text, crf in [("Cao", 18), ("Rất cao", 16), ("Tối đa", 14)]:
             self.quality.addItem(text, crf)
         self.quality.setCurrentIndex(1)
-        self.export_button = button("Xuất video", self.export, "primary")
+        self.export_button = button("Xuất file", self.export, "primary")
+        self.aspect, self.res, self.position, self.mode = QComboBox(), QComboBox(), QComboBox(), QComboBox()
+        self.aspect.addItems(ASPECTS); self.res.addItems(HEIGHTS)
+        for text, value in [("Giữa", 0.5), ("Trái", 0.0), ("Phải", 1.0)]:
+            self.position.addItem(text, value)
+        for text, value in [("Video có tiếng", "av"), ("Chỉ hình", "video"), ("Chỉ âm thanh (WAV 48 kHz)", "audio")]:
+            self.mode.addItem(text, value)
+        self.mbps = QDoubleSpinBox(); self.mbps.setRange(0, 200); self.mbps.setSuffix(" Mbps")
+        self.res.currentTextChanged.connect(
+            lambda x: self.mbps.setValue({"480p": 10, "720p": 20, "1080p": 40, "4K": 60}.get(x, 0)))
+        self.mode.currentIndexChanged.connect(lambda _: [x.setEnabled(self.mode.currentData() != "audio")
+                                              for x in (self.aspect, self.position, self.res, self.mbps, self.quality)])
         page(panel("XUẤT VIDEO MP4", label("Chất lượng", "muted"), self.quality,
-                   label("H.264, giữ độ phân giải A-roll.", "muted"), row(self.export_button, None)),
+                   label("Khung hình", "muted"), self.aspect, label("Vị trí khi cắt khung", "muted"), self.position,
+                   label("Độ phân giải", "muted"), self.res, label("Bitrate (0 = theo chất lượng)", "muted"), self.mbps,
+                   label("Loại file", "muted"), self.mode, row(self.export_button, None)),
              panel("DỰNG TIẾP Ở PHẦN MỀM KHÁC",
                    label("XML cho Premiere Pro và DaVinci Resolve. Giữ nguyên vị trí video nguồn.", "muted"),
                    row(button("Xuất XML", self.export_project), None)))
@@ -137,7 +155,7 @@ class Window(QMainWindow):
         self.setCentralWidget(root)
         self.preview = Preview(); self.preview.ready.connect(self.paint_frame); self.preview.start()
         self.timer = QTimer(self, interval=15); self.timer.timeout.connect(self.tick)
-        for key, fn in [("Space", self.toggle), ("Delete", self.delete_b), ("Ctrl+Z", self.undo),
+        for key, fn in [("Space", self.toggle), ("Delete", self.delete_b), ("Backspace", self.delete_b), ("C", self.cut), ("Ctrl+Z", self.undo),
                         ("Ctrl+Shift+Z", self.redo), ("Ctrl+S", self.autosave),
                         ("Left", lambda: self.frame_step(-1)), ("Right", lambda: self.frame_step(1)),
                         ("J", lambda: self.play(-1)), ("K", self.stop), ("L", lambda: self.play(2)),
@@ -264,6 +282,8 @@ class Window(QMainWindow):
         self.projects.clear()
         for p in library.entries():
             item = QListWidgetItem(p.stem, self.projects); item.setData(Qt.UserRole, str(p))
+            if self.thumbs.isChecked():
+                item.setIcon(QIcon(library.thumbnail(p)))
 
     def autosave(self):
         if not self.t:
@@ -301,28 +321,82 @@ class Window(QMainWindow):
     def use(self, t, pcm=None, path=None):
         self.stop()
         pcm = load_pcm(t.a_roll) if pcm is None else pcm
-        self.t, self.pcm, self.history, self.future = t, pcm, [], []
+        self.t, self.source_pcm, self.history, self.future = t, pcm, [], []
         self.project_path = path or library.new_path(t.a_roll)
         self.autosave(); self.refresh_projects()
-        self.bar.set(t, peaks(pcm, t.samples(t.length), max(4000, int(t.seconds(t.length) * 100))) if pcm else None); self.a_label.setText(t.a_roll)
-        self.slider.setRange(0, t.length - 1); self.slider.setValue(0); self.show_frame(0)
+        self.retime(); self.a_label.setText(t.a_roll)
+        self.slider.setValue(0); self.show_frame(0)
 
     def jump(self, index):
         self.stop(); self.slider.setValue(index)
 
+    def retime(self):
+        """Cập nhật tiếng, sóng âm, độ dài sau khi cắt hoặc hoàn tác."""
+        t = self.t
+        self.pcm = edit_pcm(self.source_pcm, t)
+        view = (self.bar.offset, self.bar.span) if self.bar.t is t else None
+        self.bar.set(t, peaks(self.pcm, t.samples(t.length), max(4000, int(t.seconds(t.length) * 100)))
+                     if self.pcm else None)
+        self.slider.setRange(0, t.length - 1)
+        if view:
+            self.bar.span = min(view[1], t.length); self.bar.scroll(view[0])
+
+    def state(self):
+        return list(self.t.broll), list(self.t.cuts), self.t.length
+
+    def restore(self, state):
+        recut = state[1] != self.t.cuts
+        self.t.broll, self.t.cuts, self.t.length = list(state[0]), list(state[1]), state[2]
+        if recut:
+            self.retime()
+
     def changed(self, before):
+        if not isinstance(before, tuple):
+            before = (before, list(self.t.cuts), self.t.length)
         self.history.append(before); self.future.clear()
         self.autosave()
+        self.bar.selected = None; self.bar.update()
         self.show_frame(self.slider.value())
+
+    def cut(self):
+        if not self.t:
+            return
+        self.stop(); before = self.state()
+        if self.t.split(self.slider.value()):
+            self.changed(before)
+
+    def move_clip(self, index, start):
+        before = self.state()
+        self.t.move(index, start); self.changed(before)
 
     def delete_b(self):
         if not self.t:
             return
-        i = self.slider.value()
-        keep = [c for c in self.t.broll if not c.start <= i < c.end]
+        self.stop()
+        kind, i = self.bar.selected or (None, None)
+        before = self.state()
+        if kind == "a":
+            at = list(self.t.spans())[i][0]
+            def ripple():
+                self.t.ripple_delete(i); self.retime(); self.slider.setValue(min(at, self.t.length - 1))
+                self.changed(before)
+            return self.guard(ripple)
+        frame = self.slider.value()
+        keep = [c for n, c in enumerate(self.t.broll)
+                if not (n == i if kind == "b" else c.start <= frame < c.end)]
         if len(keep) < len(self.t.broll):
-            before, self.t.broll = self.t.broll, keep
-            self.changed(before)
+            self.t.broll = keep; self.changed(before)
+
+    def step(self, source, target):
+        if self.t and source:
+            self.stop(); target.append(self.state()); self.restore(source.pop())
+            self.autosave(); self.show_frame(min(self.slider.value(), self.t.length - 1)); self.bar.update()
+
+    def undo(self):
+        self.step(self.history, self.future)
+
+    def redo(self):
+        self.step(self.future, self.history)
 
     def nudge(self, shift, grow):
         if not self.t:
@@ -416,17 +490,8 @@ class Window(QMainWindow):
                 self.t.add(clip)
         self.changed(before)
 
-    def step(self, source, target):
-        if self.t and source:
-            target.append(self.t.broll); self.t.broll = source.pop()
-            self.autosave()
-            self.show_frame(self.slider.value())
 
-    def undo(self):
-        self.step(self.history, self.future)
 
-    def redo(self):
-        self.step(self.future, self.history)
 
     def open_project(self):
         path = QFileDialog.getOpenFileName(self, "Mở dự án", "", "Dự án (*.brs)")[0]
@@ -490,12 +555,29 @@ class Window(QMainWindow):
     def export(self):
         if not self.t:
             return
-        out = QFileDialog.getSaveFileName(self, "Xuất video", "ket_qua.mp4", "MP4 (*.mp4)")[0]
+        mode = self.mode.currentData()
+        ext = "wav" if mode == "audio" else "mp4"
+        out = QFileDialog.getSaveFileName(self, "Xuất file", "ket_qua." + ext, f"{ext.upper()} (*.{ext})")[0]
         if not out:
             return
         if out in (self.t.a_roll, *(c.path for c in self.t.broll), *(c.original for c in self.t.broll)):
             return QMessageBox.warning(self, "Lỗi", "Không được ghi đè video nguồn")
-        t, crf = self.t, self.quality.currentData()
-        self.run_job("Đang xuất video",
-                     lambda report: render(t, out, lambda f: report("Đang xuất video", f), crf=crf),
+        t = self.t
+        options = dict(crf=self.quality.currentData(), aspect=self.aspect.currentText(), res=self.res.currentText(),
+                       mbps=self.mbps.value(), mode=mode, position=self.position.currentData())
+        self.run_job("Đang xuất",
+                     lambda report: render(t, out, lambda f: report("Đang xuất", f), **options),
                      lambda _: QMessageBox.information(self, "Xong", "Đã xuất: " + out))
+
+    def rename_project(self):
+        item = self.projects.currentItem()
+        if not item or self.busy():
+            return
+        name, ok = QInputDialog.getText(self, "Đổi tên dự án", "Tên mới:", text=item.text())
+        if ok:
+            def apply():
+                old = item.data(Qt.UserRole)
+                new = library.rename(old, name)
+                if self.t and old == self.project_path:
+                    self.project_path = new
+            self.guard(apply); self.refresh_projects()

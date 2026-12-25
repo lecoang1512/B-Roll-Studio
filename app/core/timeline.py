@@ -1,5 +1,5 @@
 """Timeline tính bằng frame nguyên, fps là phân số. Không phụ thuộc Qt/FFmpeg."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
 SAMPLE_RATE = 48_000
@@ -24,6 +24,64 @@ class Timeline:
     width: int
     height: int
     broll: list[Clip] = field(default_factory=list)
+    cuts: list = field(default_factory=list)   # [(frame nguồn A-roll, độ dài)]; rỗng = nguyên video
+
+    @property
+    def segments(self) -> list:
+        return self.cuts or [(0, self.length)]
+
+    def spans(self):
+        """(vị trí trên timeline, frame nguồn, độ dài) của từng đoạn A-roll."""
+        at = 0
+        for source, n in self.segments:
+            yield at, source, n
+            at += n
+
+    def source(self, frame: int) -> int:
+        for at, source, n in self.spans():
+            if at <= frame < at + n:
+                return source + frame - at
+        return frame
+
+    def to_timeline(self, begin: float, end: float) -> list:
+        """Đổi khoảng giây của A-roll gốc sang giây trên timeline (bỏ phần đã cắt)."""
+        out = []
+        for at, source, n in self.spans():
+            a, b = max(begin * self.fps, source), min(end * self.fps, source + n)
+            if b - a >= self.fps:
+                out.append((float((at + a - source) / self.fps), float((at + b - source) / self.fps)))
+        return out
+
+    def split(self, frame: int) -> bool:
+        for i, (at, source, n) in enumerate(list(self.spans())):
+            if at < frame < at + n:
+                self.cuts = list(self.segments)
+                self.cuts[i:i+1] = [(source, frame - at), (source + frame - at, n - (frame - at))]
+                return True
+        return False
+
+    def ripple_delete(self, index: int) -> None:
+        """Xoá một đoạn A-roll, khít lại; B-roll dịch theo."""
+        if len(self.segments) < 2:
+            raise ValueError("Hãy cắt (C) trước, rồi chọn đoạn cần xoá")
+        at, _, n = list(self.spans())[index]
+        cuts = list(self.segments); del cuts[index]
+        kept = []
+        for c in self.broll:
+            start = c.start if c.start < at else max(at, c.start - n)
+            end = c.end if c.end <= at else max(at, c.end - n)
+            skip = max(0, min(at + n, c.end) - c.start) if at <= c.start else 0
+            if end > start:
+                kept.append(replace(c, start=start, length=end - start, source_in=c.source_in + skip))
+        self.cuts, self.broll, self.length = cuts, kept, self.length - n
+
+    def move(self, index: int, start: int) -> None:
+        """Di chuyển một shot B-roll, không đè lên shot bên cạnh."""
+        c = self.broll[index]
+        low = self.broll[index-1].end if index else 0
+        high = self.broll[index+1].start if index + 1 < len(self.broll) else self.length
+        start = max(low, min(start, high - c.length))
+        self.broll = self.broll[:index] + [replace(c, start=start)] + self.broll[index+1:]
 
     def add(self, clip: Clip) -> None:
         if clip.length <= 0 or clip.start < 0 or clip.source_in < 0 or clip.end > self.length:
@@ -38,7 +96,7 @@ class Timeline:
         for c in self.broll:
             if c.start <= frame < c.end:
                 return c.path, c.source_in + frame - c.start
-        return self.a_roll, frame
+        return self.a_roll, self.source(frame)
 
     def seconds(self, frame: int) -> Fraction:
         return Fraction(frame) / self.fps
