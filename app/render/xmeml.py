@@ -1,5 +1,8 @@
 """Xuất timeline sang FCP 7 XML (xmeml): Premiere Pro và DaVinci Resolve nhập được."""
+import hashlib
 import xml.etree.ElementTree as ET
+from dataclasses import replace
+from app.render.ffmpeg import run_ffmpeg
 from pathlib import Path
 from app.core.timeline import Timeline, SAMPLE_RATE
 from app.media.probe import probe
@@ -10,7 +13,25 @@ def node(parent, tag, text=None, **attrs):
         e.text = str(text)
     return e
 
-def export_xml(t: Timeline, out: str) -> None:
+def bake_light(t: Timeline, out: str, report=None) -> Timeline:
+    """Tạo bản B-roll đã cân sáng cạnh file XML (cả file, nên điểm in/out không đổi)."""
+    folder = Path(out).resolve().with_suffix("").parent / (Path(out).stem + "_media")
+    keys = sorted({(c.path, c.gamma) for c in t.broll if c.gamma != 1})
+    made = {}
+    for n, (path, gamma) in enumerate(keys):
+        folder.mkdir(exist_ok=True)
+        tag = hashlib.sha1(f"{path}|{gamma}|{t.fps}".encode()).hexdigest()[:8]
+        made[path, gamma] = target = str(folder / f"{Path(path).stem}_sang_{tag}.mp4")
+        vf = (f"fps={t.fps.numerator}/{t.fps.denominator}:start_time=0,format=yuv420p,"
+              f"lutyuv=y='clip(pow(val/255,{1 / gamma:.5f})*255,0,255)'")
+        run_ffmpeg(["ffmpeg", "-y", "-v", "error", "-i", path, "-vf", vf, "-an", "-c:v", "libx264",
+                    "-crf", "12", "-pix_fmt", "yuv420p", target], float(probe(path)["duration"]),
+                   report and (lambda f, i=n: report((i + f) / len(keys))))
+    return replace(t, broll=[replace(c, path=made[c.path, c.gamma], gamma=1.0) if c.gamma != 1 else c
+                             for c in t.broll])
+
+def export_xml(t: Timeline, out: str, report=None) -> None:
+    t = bake_light(t, out, report)
     base, ntsc = round(t.fps), "FALSE" if t.fps.denominator == 1 else "TRUE"
     def rate(e):
         r = node(e, "rate"); node(r, "timebase", base); node(r, "ntsc", ntsc)

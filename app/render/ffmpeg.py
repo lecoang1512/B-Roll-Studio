@@ -41,7 +41,9 @@ def build_command(t: Timeline, out: str, crf: int = 16, preset: str = "slow", as
                 f"[{i}:v]fps={fps}:start_time=0,trim=start_frame={c.source_in}:"
                 f"end_frame={c.source_in + c.length},settb={t.fps.denominator}/{t.fps.numerator},"
                 f"setpts=N+{c.start},scale={size}:force_original_aspect_ratio=increase,"
-                f"crop={size},setsar=1[b{i}]")
+                f"crop={size},setsar=1"
+                + (f",format=yuv420p,lutyuv=y='clip(pow(val/255,{1 / c.gamma:.5f})*255,0,255)'" if c.gamma != 1 else "")
+                + f"[b{i}]")
             a, b = t.seconds(c.start) - t.seconds(1) / 2, t.seconds(c.end) - t.seconds(1) / 2
             graph.append(f"[v{i-1}][b{i}]overlay=eof_action=pass:enable='between(t,{float(a):.6f},{float(b):.6f})'[v{i}]")
         cw, ch, w, h = frame_size(t, aspect, res)

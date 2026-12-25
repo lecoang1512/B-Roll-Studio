@@ -3,6 +3,7 @@ import threading
 from PySide6.QtCore import QThread, Signal, Qt
 from PySide6.QtGui import QImage, QTransform
 from app.preview.reader import FrameReader
+from app.media import exposure
 
 class Preview(QThread):
     ready = Signal(QImage)
@@ -40,10 +41,12 @@ class Preview(QThread):
             self.readers[key] = FrameReader(path, t.fps)
         r = self.readers[key]
         f = r.keyframe(src) if fast else r.get(src)
+        rot = getattr(f, "rotation", 0)
+        if t.gamma(index) != 1:
+            f = exposure.apply(f, t.gamma(index))
         k = min(1.0, 960 / max(f.width, f.height))
         a = f.reformat(int(f.width * k) // 2 * 2, int(f.height * k) // 2 * 2, "rgb24").to_ndarray()
         img = QImage(a.data, a.shape[1], a.shape[0], a.strides[0], QImage.Format_RGB888).copy()
-        rot = getattr(f, "rotation", 0)
         if rot:
             img = img.transformed(QTransform().rotate(-rot))
         k = min(1.0, 960 / max(t.width, t.height))

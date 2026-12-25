@@ -11,6 +11,7 @@ class Clip:
     length: int
     source_in: int  # frame nguồn, đã quy về fps dự án
     original: str = ""  # file gốc, khi path là bản đã chống rung
+    gamma: float = 1.0  # cân sáng: >1 sáng hơn, <1 tối hơn
 
     @property
     def end(self) -> int:
@@ -90,6 +91,9 @@ class Timeline:
             raise ValueError("Clip B-roll bị chồng nhau")
         self.broll.append(clip)
         self.broll.sort(key=lambda c: c.start)
+
+    def gamma(self, frame: int) -> float:
+        return next((c.gamma for c in self.broll if c.start <= frame < c.end), 1.0)
 
     def resolve(self, frame: int) -> tuple[str, int]:
         """(file, frame nguồn) hiển thị tại một frame timeline."""
