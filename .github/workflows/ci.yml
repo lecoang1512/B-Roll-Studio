@@ -1,19 +1,70 @@
+
 name: test
+
 on: [push, pull_request]
+
+permissions:
+  contents: write
+
 jobs:
+  # GIỮ NGUYÊN KIỂM THỬ WINDOWS VÀ MACOS
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+
     runs-on: ${{ matrix.os }}
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
+
       - run: brew install ffmpeg
         if: runner.os == 'macOS'
+
       - run: choco install ffmpeg -y
         if: runner.os == 'Windows'
+
       - run: pip install -r requirements.txt pytest
+
       - run: pytest -q
+
+  # JOB MỚI: BUILD FILE EXE CHO WINDOWS
+  build-windows:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg
+        run: choco install ffmpeg -y
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller pytest
+
+      - name: Run Windows tests
+        run: pytest -q
+
+      - name: Build EXE
+        run: |
+          pyinstaller --noconfirm --clean --windowed --onedir --name "B-Roll-Studio" main.py
+
+      - name: Package application
+        run: |
+          Compress-Archive -Path dist/B-Roll-Studio -DestinationPath B-Roll-Studio-Windows.zip
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: B-Roll-Studio-Windows.zip
