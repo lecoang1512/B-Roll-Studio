@@ -1,4 +1,4 @@
-import sys, webbrowser
+import sys
 import time
 from PySide6.QtCore import Qt, QTimer, QBuffer, QByteArray
 from PySide6.QtGui import QImage, QPixmap, QKeySequence, QShortcut
@@ -23,6 +23,9 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
 from app.ai.scenes import detect, smoothest
 from app.media import stabilize, exposure
+import numpy as np
+from app.ai import catalog
+from app.ui.rooms_dialog import review_rooms, ROOMS
 from app.media.join import join
 from app.render.xmeml import export_xml
 
@@ -93,6 +96,7 @@ class Window(QMainWindow):
         self.slider.sliderPressed.connect(self.stop)
         self.slider.sliderReleased.connect(lambda: self.show_frame(self.slider.value()))
         self.bar = TimelineBar(); self.bar.seek.connect(self.jump); self.bar.moved.connect(self.move_clip)
+        self.bar.released.connect(lambda: self.show_frame(self.slider.value()))
         self.time = label("00:00 / 00:00", "muted")
         self.density = QComboBox(); self.density.addItems(planner.DENSITY); self.density.setCurrentText("Vừa")
         self.match = QComboBox(); self.match.addItems(["Cảnh đang đứng", "Lời nói"])
@@ -109,8 +113,10 @@ class Window(QMainWindow):
 
         auto = panel("✦  AUTO B-ROLL", label("Khớp theo", "muted"), self.match,
                      label("Mật độ", "muted"), self.density,
+                     button("Phân loại B-roll theo phòng", self.sort_rooms),
                      button("TẠO B-ROLL TỰ ĐỘNG", self.auto_broll, "primary"))
         manual = panel("✂  B-ROLL THỦ CÔNG",
+            button("Trám phòng cho đoạn A-roll đã chọn", self.fill_room),
             row(button("+ Chèn", self.add_b), button("Xoá", self.delete_b)),
             label("Đoạn nguồn", "muted"),
             row(button("−1 giây", lambda: self.nudge_safe(-1, 0)), button("+1 giây", lambda: self.nudge_safe(1, 0))),
@@ -125,7 +131,13 @@ class Window(QMainWindow):
             button("Tự cân tất cả", lambda: self.auto_light(True)),
             row(button("Tối hơn", lambda: self.light(-0.1)), button("Sáng hơn", lambda: self.light(0.1))),
             button("Trả về gốc", lambda: self.light(0)))
-        for w in [auto, manual, stab, light]:
+        white = panel("◐  CÂN BẰNG TRẮNG",
+            button("Tự cân theo A-roll (clip này)", lambda: self.auto_white(False)),
+            button("Tự cân tất cả", lambda: self.auto_white(True)),
+            row(button("Lạnh hơn", lambda: self.white(3, -3)), button("Ấm hơn", lambda: self.white(-3, 3))),
+            row(button("Thêm xanh lá", lambda: self.white(-2, -2)), button("Thêm hồng", lambda: self.white(2, 2))),
+            button("Trả về màu gốc", lambda: self.white(0, 0)))
+        for w in [auto, manual, stab, light, white]:
             col.addWidget(w)
         col.addStretch(); col.addWidget(button("Tiếp: Xuất  →", lambda: self.go(2)))
         build = QHBoxLayout(); build.addLayout(left, 1); area = QScrollArea(); area.setWidget(self.side); area.setWidgetResizable(True)
@@ -232,9 +244,16 @@ class Window(QMainWindow):
             new = update.check()
             if not new:
                 return QMessageBox.information(self, "Cập nhật", "Anh đang dùng bản mới nhất")
-            if getattr(sys, "frozen", False):     # bản cài đặt: tải Setup.exe mới
-                if QMessageBox.question(self, "Cập nhật", f"Có bản {new[0]}. Mở trang tải?") == QMessageBox.Yes:
-                    webbrowser.open(f"https://github.com/{REPO}/releases/latest")
+            if getattr(sys, "frozen", False):     # bản cài đặt: tải và cài bản mới
+                url = new[2].get(update.installer_name())
+                if not url:
+                    return QMessageBox.information(self, "Cập nhật", f"Bản {new[0]} chưa build xong, thử lại sau.")
+                if QMessageBox.question(self, "Cập nhật", f"Có bản {new[0]}. Tải, cài và mở lại app?") == QMessageBox.Yes:
+                    def install(path):
+                        update.launch_installer(path); self.close(); QApplication.quit()
+                    self.run_job("Đang tải bản mới",
+                                 lambda report: update.download(url, lambda f: report("Đang tải bản mới", f)),
+                                 lambda path: self.guard(lambda: install(path)))
                 return
             if QMessageBox.question(self, "Cập nhật", f"Có bản {new[0]}. Tải và cài?") == QMessageBox.Yes:
                 update.install(new[1])
@@ -495,6 +514,72 @@ class Window(QMainWindow):
             return out
         self.run_job("Đang cân sáng", work, self.set_gamma)
 
+    def white(self, du, dv):
+        clip = self.current_clip()
+        if not clip:
+            return self.statusBar().showMessage("Đặt vạch trắng lên một khối B-roll", 4000)
+        limit = lambda x: max(-30, min(x, 30))
+        new = replace(clip, du=limit(clip.du + du), dv=limit(clip.dv + dv)) if du or dv else replace(clip, du=0, dv=0)
+        self.set_clips({clip: new})
+
+    def set_clips(self, values: dict):
+        before = self.state()
+        self.t.broll = [values.get(c, c) for c in self.t.broll]
+        self.changed(before)
+
+    def auto_white(self, every):
+        clips = list(self.t.broll) if every and self.t else [c for c in [self.current_clip()] if c]
+        if not clips:
+            return self.statusBar().showMessage("Chưa có B-roll để cân trắng", 4000)
+        t = self.t
+        def work(report):
+            out = {}
+            for n, c in enumerate(clips):
+                report(f"Đang cân trắng {n + 1}/{len(clips)}", n / len(clips))
+                du, dv = exposure.auto_white(t, c)
+                out[c] = replace(c, du=du, dv=dv)
+            return out
+        self.run_job("Đang cân trắng", work, self.set_clips)
+
+    def sort_rooms(self):
+        if not self.folders:
+            self.choose_folder()
+        if not self.folders:
+            return
+        folders, exclude = list(self.folders), self.t.a_roll if self.t else ""
+        self.run_job("Đang phân loại B-roll", lambda report: catalog.scan(folders, exclude, report),
+                     lambda r: review_rooms(self, *r))
+
+    def fill_room(self):
+        kind, i = (self.bar.selected if self.t else None) or (None, None)
+        if kind != "a":
+            return QMessageBox.information(self, "Trám phòng", "Cắt (C) hai đầu đoạn MC ở phòng đó, "
+                                           "bấm vào đoạn trên sóng âm rồi bấm lại nút này.")
+        room, ok = QInputDialog.getItem(self, "Trám phòng", "MC đang đứng ở:", ROOMS, 0, False)
+        if ok and not self.folders:
+            self.choose_folder()
+        if not ok or not self.folders:
+            return
+        t, folders = self.t, list(self.folders)
+        at, _, n = list(t.spans())[i]
+        begin, end = float(t.seconds(at)), float(t.seconds(at + n))
+        def work(report):
+            found, _ = catalog.scan(folders, t.a_roll, report)
+            views = [{"start": begin + k, "end": min(begin + k + 4, end)} for k in range(0, int(end - begin), 4)]
+            there = [s["room"] for s in found]
+            if room not in there:
+                raise ValueError(f"Chưa có cảnh B-roll nào gán là {room}. Bấm “Phân loại B-roll theo phòng”.")
+            inside = sum(c.length for c in t.broll)
+            density = min((inside + 0.7 * n) / t.length, 1.0)
+            return planner.plan_rooms(t, views, [room] * len(views), found, there,
+                                      np.ones((len(views), len(found))), density)
+        def apply(items):
+            before = self.state()
+            for clip, _, _ in items:
+                self.guard(lambda: t.add(clip))
+            self.changed(before)
+        self.run_job("Đang trám " + room, work, apply)
+
     def auto_broll(self):
         if not self.t or self.busy():
             return
@@ -510,9 +595,10 @@ class Window(QMainWindow):
         args = (self.t, list(self.folders), planner.DENSITY[self.density.currentText()], by_scene)
         self.run_job("Đang chuẩn bị AI", lambda report: auto_broll(*args, report), self.review)
 
-    def review(self, items):
+    def review(self, result):
+        items, summary = result
         if not items:
-            return QMessageBox.information(self, "AI", "Không có cảnh nào đủ khớp")
+            return QMessageBox.information(self, "AI", "Không có cảnh nào đủ khớp.\n" + summary)
         dialog, rows = QDialog(self), QListWidget()
         dialog.setWindowTitle("Duyệt đề xuất B-roll"); dialog.resize(700, 400)
         for clip, score, text in items:
@@ -522,7 +608,7 @@ class Window(QMainWindow):
             item.setCheckState(Qt.Checked)
         ok = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         ok.accepted.connect(dialog.accept); ok.rejected.connect(dialog.reject)
-        layout = QVBoxLayout(dialog); layout.addWidget(rows); layout.addWidget(ok)
+        layout = QVBoxLayout(dialog); note = QLabel(summary); note.setWordWrap(True); layout.addWidget(note); layout.addWidget(rows); layout.addWidget(ok)
         if not dialog.exec():
             return
         before = list(self.t.broll)
@@ -546,7 +632,7 @@ class Window(QMainWindow):
         self.bar.follow(index)
         clock = lambda n: "{:02d}:{:02d}".format(*divmod(int(self.t.seconds(n)), 60))
         self.time.setText(f"{clock(index)} / {clock(self.t.length)}")
-        self.preview.request(self.t, index, self.slider.isSliderDown() or self.rate < 0)
+        self.preview.request(self.t, index, self.slider.isSliderDown() or self.bar.scrub or self.rate < 0)
 
     def toggle(self):
         if self.timer.isActive():

@@ -19,3 +19,4 @@ Name: "{autodesktop}\B-Roll Studio"; Filename: "{app}\B-Roll-Studio.exe"
 
 [Run]
 Filename: "{app}\B-Roll-Studio.exe"; Description: "Mở B-Roll Studio"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\B-Roll-Studio.exe"; Flags: nowait; Check: WizardSilent

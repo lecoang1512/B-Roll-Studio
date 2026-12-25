@@ -6,6 +6,7 @@ from app.render.ffmpeg import run_ffmpeg
 from pathlib import Path
 from app.core.timeline import Timeline, SAMPLE_RATE
 from app.media.probe import probe
+from app.media import exposure
 
 def node(parent, tag, text=None, **attrs):
     e = ET.SubElement(parent, tag, attrs)
@@ -16,18 +17,18 @@ def node(parent, tag, text=None, **attrs):
 def bake_light(t: Timeline, out: str, report=None) -> Timeline:
     """Tạo bản B-roll đã cân sáng cạnh file XML (cả file, nên điểm in/out không đổi)."""
     folder = Path(out).resolve().with_suffix("").parent / (Path(out).stem + "_media")
-    keys = sorted({(c.path, c.gamma) for c in t.broll if c.gamma != 1})
+    keys = {(c.path, c.gamma, c.du, c.dv): c for c in t.broll if exposure.changed(c)}
     made = {}
-    for n, (path, gamma) in enumerate(keys):
+    for n, (key, c) in enumerate(keys.items()):
+        path = c.path
         folder.mkdir(exist_ok=True)
-        tag = hashlib.sha1(f"{path}|{gamma}|{t.fps}".encode()).hexdigest()[:8]
-        made[path, gamma] = target = str(folder / f"{Path(path).stem}_sang_{tag}.mp4")
-        vf = (f"fps={t.fps.numerator}/{t.fps.denominator}:start_time=0,format=yuv420p,"
-              f"lutyuv=y='clip(pow(val/255,{1 / gamma:.5f})*255,0,255)'")
+        tag = hashlib.sha1(f"{key}|{t.fps}".encode()).hexdigest()[:8]
+        made[key] = target = str(folder / f"{Path(path).stem}_sang_{tag}.mp4")
+        vf = f"fps={t.fps.numerator}/{t.fps.denominator}:start_time=0," + exposure.filters(c)
         run_ffmpeg(["ffmpeg", "-y", "-v", "error", "-i", path, "-vf", vf, "-an", "-c:v", "libx264",
                     "-crf", "12", "-pix_fmt", "yuv420p", target], float(probe(path)["duration"]),
                    report and (lambda f, i=n: report((i + f) / len(keys))))
-    return replace(t, broll=[replace(c, path=made[c.path, c.gamma], gamma=1.0) if c.gamma != 1 else c
+    return replace(t, broll=[replace(c, path=made[c.path, c.gamma, c.du, c.dv], gamma=1.0, du=0, dv=0) if exposure.changed(c) else c
                              for c in t.broll])
 
 def export_xml(t: Timeline, out: str, report=None) -> None:

@@ -6,6 +6,7 @@ class TimelineBar(QWidget):
     """Hàng trên: B-roll. Hàng dưới: sóng A-roll. Ctrl+lăn: thu phóng, lăn: cuộn."""
     seek = Signal(int)
     moved = Signal(int, int)
+    released = Signal()
 
     def __init__(self):
         super().__init__()
@@ -16,6 +17,7 @@ class TimelineBar(QWidget):
     def set(self, t, peaks):
         self.t, self.peaks, self.cache = t, peaks, {}
         self.selected = self.drag = None
+        self.scrub = False
         self.offset, self.span = 0.0, float(t.length if t else 1)
         self.top = max(float(peaks.max()), 0.01) if peaks is not None else 1
         self.update()
@@ -107,15 +109,21 @@ class TimelineBar(QWidget):
             for i, (at, _, n) in enumerate(self.t.spans()):
                 if at <= frame < at + n:
                     self.selected = ("a", i)
+        self.scrub = self.drag is None
         self.seek.emit(frame); self.update()
 
     def mouseMoveEvent(self, e):
-        if self.drag:
+        if self.scrub and self.t:
+            self.seek.emit(max(0, min(int(self.frame_at(e.position().x())), self.t.length - 1)))
+        elif self.drag:
             c = self.t.broll[self.drag[0]]
             self.drag[2] = max(0, min(int(self.frame_at(e.position().x())) - self.drag[1], self.t.length - c.length))
             self.update()
 
     def mouseReleaseEvent(self, e):
+        if self.scrub:
+            self.scrub = False
+            self.released.emit()
         if self.drag:
             index, _, start = self.drag
             self.drag = None

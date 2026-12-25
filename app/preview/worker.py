@@ -42,8 +42,9 @@ class Preview(QThread):
         r = self.readers[key]
         f = r.keyframe(src) if fast else r.get(src)
         rot = getattr(f, "rotation", 0)
-        if t.gamma(index) != 1:
-            f = exposure.apply(f, t.gamma(index))
+        c = t.clip_at(index)
+        if c and exposure.changed(c):
+            f = exposure.apply(f, c.gamma, c.du, c.dv)
         k = min(1.0, 960 / max(f.width, f.height))
         a = f.reformat(int(f.width * k) // 2 * 2, int(f.height * k) // 2 * 2, "rgb24").to_ndarray()
         img = QImage(a.data, a.shape[1], a.shape[0], a.strides[0], QImage.Format_RGB888).copy()
