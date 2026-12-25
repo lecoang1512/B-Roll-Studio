@@ -58,7 +58,7 @@ jobs:
 
       - name: Build EXE
         run: |
-          pyinstaller --noconfirm --clean --windowed --onedir --name "B-Roll-Studio" --icon="assets/icon.ico" main.py
+          pyinstaller --noconfirm --clean --windowed --onedir --name "B-Roll-Studio" main.py
 
       - name: Package application
         run: |
