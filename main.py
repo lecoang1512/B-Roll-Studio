@@ -13,7 +13,9 @@ if sys.platform == "win32":  # không cho ffmpeg nháy cửa sổ đen
 
 multiprocessing.freeze_support()
 if getattr(sys, "frozen", False):     # bản .exe dùng FFmpeg đi kèm
-    os.environ["PATH"] = str(Path(sys.executable).parent / "ffmpeg") + os.pathsep + os.environ["PATH"]
+    base = Path(sys.executable).parent
+    bundled = base.parent / "Resources" / "ffmpeg" if sys.platform == "darwin" else base / "ffmpeg"
+    os.environ["PATH"] = str(bundled) + os.pathsep + os.environ["PATH"]
 if "--selftest" in sys.argv:
     from app.selftest import run
     sys.exit(run())

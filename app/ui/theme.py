@@ -15,6 +15,9 @@ QComboBox, QListWidget { background:#26292c; border:1px solid #363a3e; border-ra
 QSlider::groove:horizontal { height:4px; background:#2e3134; border-radius:2px; }
 QSlider::sub-page:horizontal { background:#43e08b; }
 QSlider::handle:horizontal { background:#fff; width:14px; margin:-5px 0; border-radius:7px; }
+QScrollBar:vertical { background:transparent; width:8px; }
+QScrollBar::handle:vertical { background:#3a3f44; border-radius:4px; min-height:30px; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height:0; background:none; }
 QProgressBar { background:#26292c; border:0; border-radius:4px; max-height:8px; }
 QProgressBar::chunk { background:#43e08b; border-radius:4px; }
 """

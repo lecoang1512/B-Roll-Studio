@@ -23,7 +23,14 @@ jobs:
           "FFBIN=$bin" | Out-File -Append $env:GITHUB_ENV
           if (-not (& "$bin\ffmpeg.exe" -hide_banner -filters | Select-String vidstabtransform)) { throw "FFmpeg thiếu vid.stab" }
       - run: pip install -r requirements.txt -r requirements-ai.txt pyinstaller pytest
-      - run: pytest -q
+      - name: Test
+        shell: pwsh
+        run: |
+          pytest -q -rfE 2>&1 | Tee-Object pytest.txt
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content pytest.txt | Select-String "^(FAILED|ERROR|E )" | Select-Object -First 9 | ForEach-Object { Write-Output "::error::$($_.Line)" }
+            exit 1
+          }
       - name: Đóng gói EXE
         run: >
           pyinstaller --noconfirm --clean --windowed --onedir --name B-Roll-Studio
