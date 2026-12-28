@@ -1,7 +1,7 @@
 """Kho dự án tự lưu, mỗi lần mở video mới là một dự án riêng."""
 import hashlib, json, subprocess, time
 from pathlib import Path
-from app.media import stabilize, join
+from app.media import join
 
 ROOT = Path.home() / "BRollStudio" / "projects"
 
@@ -51,5 +51,5 @@ def delete(path: str) -> None:
     Path(path).unlink(missing_ok=True)
     others = set().union(*(used(p) for p in entries()))
     for f in mine - others:
-        if f.parent in (stabilize.CACHE, join.CACHE):
+        if f.parent == join.CACHE:
             f.unlink(missing_ok=True)

@@ -22,7 +22,6 @@ from app.preview.audio import edit_pcm
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
 from app.ai.scenes import detect, smoothest
-from app.media import stabilize, exposure
 import numpy as np
 from app.ai import catalog
 from app.ui.rooms_dialog import review_rooms, ROOMS
@@ -101,43 +100,39 @@ class Window(QMainWindow):
         self.density = QComboBox(); self.density.addItems(planner.DENSITY); self.density.setCurrentText("Vừa")
         self.match = QComboBox(); self.match.addItems(["Cảnh đang đứng", "Lời nói"])
 
-        left = QVBoxLayout(); left.addWidget(self.view, 1); left.addWidget(self.slider); left.addWidget(self.bar)
-        left.addWidget(panel("PHÁT LẠI", row(
-            button("▶  Phát / Dừng", self.toggle), button("‹ Khung", lambda: self.frame_step(-1)),
-            button("Khung ›", lambda: self.frame_step(1)), self.time, None,
-            button("✂ Cắt (C)", self.cut), button("↶ Hoàn tác", self.undo), button("↷ Làm lại", self.redo),
-            label("✓ Tự lưu", "muted")),
-            row(label("J: phát ngược · K: dừng · L: tua x2 · Space: phát/dừng", "muted"), None,
-                button("−", lambda: self.bar.zoom(1 / 1.5)), button("+", lambda: self.bar.zoom(1.5)),
-                button("Vừa khung", lambda: self.bar.zoom(1e-9)))))
+        def tool(icon, tip, fn):
+            b = button(icon, fn, "tool"); b.setToolTip(tip); b.setFixedSize(36, 30); return b
+        self.time.setWordWrap(False)
+        tools = row(tool("▶", "Phát / Dừng (Space). J: phát ngược · K: dừng · L: tua x2", self.toggle),
+            tool("‹", "Lùi 1 khung (←)", lambda: self.frame_step(-1)),
+            tool("›", "Tiến 1 khung (→)", lambda: self.frame_step(1)), self.time, None,
+            tool("✂", "Cắt tại vạch trắng (C)", self.cut), tool("↶", "Hoàn tác (Ctrl+Z)", self.undo),
+            tool("↷", "Làm lại (Ctrl+Shift+Z)", self.redo), None,
+            tool("−", "Thu nhỏ timeline", lambda: self.bar.zoom(1 / 1.5)),
+            tool("+", "Phóng to timeline (Ctrl + lăn chuột)", lambda: self.bar.zoom(1.5)),
+            tool("⤢", "Vừa khung", lambda: self.bar.zoom(1e-9)))
+        names = QVBoxLayout(); names.setContentsMargins(0, 4, 0, 4); names.setSpacing(4)
+        for text, height in [("B-roll", 26), ("Voice", 82)]:
+            tag = label(text, "track"); tag.setAlignment(Qt.AlignCenter); tag.setFixedSize(52, height)
+            names.addWidget(tag)
+        track = QHBoxLayout(); track.addLayout(names); track.addWidget(self.bar, 1)
+        scrub = QHBoxLayout(); scrub.addSpacing(58); scrub.addWidget(self.slider)
+        left = QVBoxLayout(); left.addWidget(self.view, 1); left.addLayout(tools)
+        left.addLayout(scrub); left.addLayout(track)
 
         auto = panel("✦  AUTO B-ROLL", label("Khớp theo", "muted"), self.match,
                      label("Mật độ", "muted"), self.density,
                      button("Phân loại B-roll theo phòng", self.sort_rooms),
                      button("TẠO B-ROLL TỰ ĐỘNG", self.auto_broll, "primary"))
         manual = panel("✂  B-ROLL THỦ CÔNG",
-            button("Trám phòng cho đoạn A-roll đã chọn", self.fill_room),
+            button("Trám đoạn đã chọn", self.fill_room),
             row(button("+ Chèn", self.add_b), button("Xoá", self.delete_b)),
             label("Đoạn nguồn", "muted"),
             row(button("−1 giây", lambda: self.nudge_safe(-1, 0)), button("+1 giây", lambda: self.nudge_safe(1, 0))),
             label("Độ dài", "muted"),
             row(button("Ngắn hơn", lambda: self.nudge_safe(0, -0.5)), button("Dài hơn", lambda: self.nudge_safe(0, 0.5))))
-        self.level = QComboBox(); self.level.addItems(stabilize.LEVELS); self.level.setCurrentText("Vừa")
-        stab = panel("◎  CHỐNG RUNG", self.level, button("Bật/tắt cho clip đang chọn", self.toggle_stab),
-                     button("Chống rung tất cả", self.stab_all))
         self.side = QWidget(); self.side.setFixedWidth(290); col = QVBoxLayout(self.side); col.setContentsMargins(0, 0, 0, 0)
-        light = panel("☀  CÂN SÁNG B-ROLL",
-            button("Tự cân theo A-roll (clip này)", lambda: self.auto_light(False)),
-            button("Tự cân tất cả", lambda: self.auto_light(True)),
-            row(button("Tối hơn", lambda: self.light(-0.1)), button("Sáng hơn", lambda: self.light(0.1))),
-            button("Trả về gốc", lambda: self.light(0)))
-        white = panel("◐  CÂN BẰNG TRẮNG",
-            button("Tự cân theo A-roll (clip này)", lambda: self.auto_white(False)),
-            button("Tự cân tất cả", lambda: self.auto_white(True)),
-            row(button("Lạnh hơn", lambda: self.white(3, -3)), button("Ấm hơn", lambda: self.white(-3, 3))),
-            row(button("Thêm xanh lá", lambda: self.white(-2, -2)), button("Thêm hồng", lambda: self.white(2, 2))),
-            button("Trả về màu gốc", lambda: self.white(0, 0)))
-        for w in [auto, manual, stab, light, white]:
+        for w in [auto, manual]:
             col.addWidget(w)
         col.addStretch(); col.addWidget(button("Tiếp: Xuất  →", lambda: self.go(2)))
         build = QHBoxLayout(); build.addLayout(left, 1); area = QScrollArea(); area.setWidget(self.side); area.setWidgetResizable(True)
@@ -445,101 +440,15 @@ class Window(QMainWindow):
             raise
         self.changed(before)
 
-    def toggle_stab(self):
-        i = self.slider.value()
-        clip = next((c for c in self.t.broll if c.start <= i < c.end), None) if self.t else None
-        if not clip:
-            return self.statusBar().showMessage("Đặt vạch trắng lên một khối B-roll", 4000)
-        if clip.original:
-            before = self.t.broll
-            self.t.broll = [replace(c, path=c.original, original="") if c == clip else c for c in before]
-            self.changed(before)
-            self.statusBar().showMessage("Đã tắt chống rung", 4000)
-        else:
-            self.run_stab([clip])
 
-    def stab_all(self):
-        if self.t:
-            self.run_stab([c for c in self.t.broll if not c.original])
 
-    def run_stab(self, clips):
-        if not clips:
-            return
-        if not stabilize.available():
-            return QMessageBox.warning(self, "Chống rung", "FFmpeg này không có vid.stab. Xem README.")
-        t, targets, paths = self.t, set(clips), sorted({c.path for c in clips})
-        level = self.level.currentText()
-        def work(report):
-            made = {}
-            for n, p in enumerate(paths):
-                text = f"Đang chống rung {n + 1}/{len(paths)}"
-                made[p] = stabilize.stabilize(p, lambda f: report(text, (n + f) / len(paths)), level)
-            return made
-        def finish(made):
-            before = t.broll
-            t.broll = [replace(c, path=made[c.path], original=c.path) if c in targets else c for c in before]
-            self.changed(before)
-        self.run_job("Đang chống rung", work, finish)
 
-    def current_clip(self):
-        if not self.t:
-            return None
-        kind, i = self.bar.selected or (None, None)
-        if kind == "b":
-            return self.t.broll[i]
-        at = self.slider.value()
-        return next((c for c in self.t.broll if c.start <= at < c.end), None)
 
-    def set_gamma(self, values: dict):
-        before = self.state()
-        self.t.broll = [replace(c, gamma=values[c]) if c in values else c for c in self.t.broll]
-        self.changed(before)
 
-    def light(self, step):
-        clip = self.current_clip()
-        if not clip:
-            return self.statusBar().showMessage("Đặt vạch trắng lên một khối B-roll", 4000)
-        self.set_gamma({clip: round(min(max(clip.gamma + step, 0.5), 2.0), 3) if step else 1.0})
 
-    def auto_light(self, every):
-        clips = list(self.t.broll) if every and self.t else [c for c in [self.current_clip()] if c]
-        if not clips:
-            return self.statusBar().showMessage("Chưa có B-roll để cân sáng", 4000)
-        t = self.t
-        def work(report):
-            out = {}
-            for n, c in enumerate(clips):
-                report(f"Đang cân sáng {n + 1}/{len(clips)}", n / len(clips))
-                out[c] = exposure.auto_gamma(t, c)
-            return out
-        self.run_job("Đang cân sáng", work, self.set_gamma)
 
-    def white(self, du, dv):
-        clip = self.current_clip()
-        if not clip:
-            return self.statusBar().showMessage("Đặt vạch trắng lên một khối B-roll", 4000)
-        limit = lambda x: max(-30, min(x, 30))
-        new = replace(clip, du=limit(clip.du + du), dv=limit(clip.dv + dv)) if du or dv else replace(clip, du=0, dv=0)
-        self.set_clips({clip: new})
 
-    def set_clips(self, values: dict):
-        before = self.state()
-        self.t.broll = [values.get(c, c) for c in self.t.broll]
-        self.changed(before)
 
-    def auto_white(self, every):
-        clips = list(self.t.broll) if every and self.t else [c for c in [self.current_clip()] if c]
-        if not clips:
-            return self.statusBar().showMessage("Chưa có B-roll để cân trắng", 4000)
-        t = self.t
-        def work(report):
-            out = {}
-            for n, c in enumerate(clips):
-                report(f"Đang cân trắng {n + 1}/{len(clips)}", n / len(clips))
-                du, dv = exposure.auto_white(t, c)
-                out[c] = replace(c, du=du, dv=dv)
-            return out
-        self.run_job("Đang cân trắng", work, self.set_clips)
 
     def sort_rooms(self):
         if not self.folders:
@@ -689,7 +598,7 @@ class Window(QMainWindow):
         out = QFileDialog.getSaveFileName(self, "Xuất file", "ket_qua." + ext, f"{ext.upper()} (*.{ext})")[0]
         if not out:
             return
-        if out in (self.t.a_roll, *(c.path for c in self.t.broll), *(c.original for c in self.t.broll)):
+        if out in (self.t.a_roll, *(c.path for c in self.t.broll)):
             return QMessageBox.warning(self, "Lỗi", "Không được ghi đè video nguồn")
         t = self.t
         options = dict(crf=self.quality.currentData(), aspect=self.aspect.currentText(), res=self.res.currentText(),

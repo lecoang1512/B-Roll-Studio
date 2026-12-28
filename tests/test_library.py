@@ -1,9 +1,9 @@
 import json
 from app.core import library
-from app.media import stabilize
+from app.media import join
 
 def test_delete_keeps_shared_and_source(tmp_path, monkeypatch):
-    monkeypatch.setattr(library, "ROOT", tmp_path / "p"); monkeypatch.setattr(stabilize, "CACHE", tmp_path / "c")
+    monkeypatch.setattr(library, "ROOT", tmp_path / "p"); monkeypatch.setattr(join, "CACHE", tmp_path / "c")
     (tmp_path / "c").mkdir()
     own, shared, source = tmp_path / "c" / "own.mp4", tmp_path / "c" / "shared.mp4", tmp_path / "goc.mp4"
     for f in (own, shared, source):

@@ -7,8 +7,6 @@ def run() -> int:
     out.parent.mkdir(exist_ok=True)
     try:
         import numpy as np, faster_whisper, shutil, sys
-        from app.media import stabilize
-        assert stabilize.available(), "FFmpeg đi kèm thiếu vid.stab"
         if getattr(sys, "frozen", False):
             found = shutil.which("ffmpeg")
             assert "ffmpeg" in Path(found).parent.name, "Không dùng FFmpeg đi kèm: " + found

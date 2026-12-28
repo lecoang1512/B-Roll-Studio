@@ -21,5 +21,6 @@ def load(path: str) -> Timeline:
     t = Timeline(d["a_roll"], Fraction(d["fps"]), d["length"], d["width"], d["height"])
     t.cuts = [tuple(x) for x in d.get("cuts", [])]
     for c in d["broll"]:
-        t.add(Clip(**c))
+        # dự án cũ có chống rung/chỉnh màu: dùng lại video gốc
+        t.add(Clip(c.get("original") or c["path"], c["start"], c["length"], c["source_in"]))
     return t

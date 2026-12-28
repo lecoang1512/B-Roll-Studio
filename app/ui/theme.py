@@ -7,6 +7,8 @@ QLabel#head { color:#43e08b; font-weight:800; font-size:12px; }
 QLabel#title { font-size:22px; font-weight:800; } QLabel#muted { color:#8b9197; }
 QPushButton { background:#26292c; border:1px solid #363a3e; border-radius:8px; padding:8px 12px; font-weight:600; }
 QPushButton:hover { border-color:#43e08b; } QPushButton:disabled { color:#5d6368; border-color:#2a2d30; }
+QPushButton#tool { padding:0; font-size:15px; }
+QLabel#track { background:#26292c; border-radius:6px; color:#8b9197; font-weight:700; font-size:11px; }
 QPushButton#primary { background:#43e08b; border:0; color:#08150e; padding:12px 22px; font-weight:800; }
 QPushButton#primary:disabled { background:#28533c; }
 QPushButton#step { background:transparent; border:0; color:#8b9197; padding:8px 18px; }

@@ -13,9 +13,6 @@ Cần Python 3.12 và FFmpeg (Windows: `winget install ffmpeg`; macOS: `brew ins
 
 Test: `pip install pytest` rồi `pytest -q`.
 
-## Chống rung
-Cần FFmpeg có vid.stab. Windows: `winget install Gyan.FFmpeg`. macOS: `brew install ffmpeg-full`.
-
 ## Đã có
 Mở A-roll, chèn và xoá B-roll, thanh timeline, hoàn tác, lưu/mở dự án (.brs), xuất MP4 (CRF 16).
 

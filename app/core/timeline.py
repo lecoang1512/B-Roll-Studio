@@ -10,10 +10,6 @@ class Clip:
     start: int      # vị trí trên timeline (frame)
     length: int
     source_in: int  # frame nguồn, đã quy về fps dự án
-    original: str = ""  # file gốc, khi path là bản đã chống rung
-    gamma: float = 1.0  # cân sáng: >1 sáng hơn, <1 tối hơn
-    du: int = 0         # cân trắng: dịch kênh U (xanh dương)
-    dv: int = 0         # cân trắng: dịch kênh V (đỏ)
 
     @property
     def end(self) -> int:
@@ -93,9 +89,6 @@ class Timeline:
             raise ValueError("Clip B-roll bị chồng nhau")
         self.broll.append(clip)
         self.broll.sort(key=lambda c: c.start)
-
-    def clip_at(self, frame: int):
-        return next((c for c in self.broll if c.start <= frame < c.end), None)
 
     def resolve(self, frame: int) -> tuple[str, int]:
         """(file, frame nguồn) hiển thị tại một frame timeline."""
