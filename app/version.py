@@ -1,2 +1,2 @@
-VERSION = "0.20.0"
+VERSION = "0.22.0"
 REPO = "lecoang1512/B-Roll-Studio"

@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 from fractions import Fraction
 from app.ai import planner, scenes
@@ -78,3 +79,18 @@ def test_long_clip_fills_room_without_repeating():
     assert all(a[1] <= b[0] for a, b in zip(used, used[1:]))
     for c, _, _ in items:
         t.add(c)
+
+@pytest.mark.parametrize("gap,min_len", [(1.0, 2.0), (6.0, 3.5)])
+def test_gap_and_minimum_length(gap, min_len):
+    t = Timeline("a", Fraction(30), 30 * 120, 64, 64)
+    views = [{"start": i * 4.0, "end": i * 4.0 + 4} for i in range(30)]
+    found = [{"path": "k", "start": 0.0, "end": 200.0}]
+    by_room = planner.plan_rooms(t, views, ["Phòng bếp"] * 30, found, ["Phòng bếp"], np.ones((30, 1)), 0.7,
+                                 gap=gap, min_len=min_len)
+    speech = planner.plan(t, [(i * 4.0, i * 4.0 + 1, "x") for i in range(30)],
+                          [{"path": f"b{j}", "start": 0.0, "end": 20.0} for j in range(30)],
+                          np.ones((30, 30)), 0.7, gap=gap, min_len=min_len)
+    for items in (by_room, speech):
+        clips = sorted((c for c, _, _ in items), key=lambda c: c.start)
+        assert clips and all(c.length >= int(min_len * 30) for c in clips)
+        assert all(b.start - a.end >= int(gap * 30) for a, b in zip(clips, clips[1:]))

@@ -4,7 +4,7 @@ from app.ai import catalog, models, planner, rooms, scenes
 
 VIDEO = {".mp4", ".mov", ".mkv", ".avi", ".m4v"}
 
-def auto_broll(t, folders, density, by_scene, report):
+def auto_broll(t, folders, density, by_scene, report, gap=3.0, min_len=2.5):
         if True:
             if by_scene:
                 report("Đang xem không gian trong A-roll...", None)
@@ -33,6 +33,6 @@ def auto_broll(t, folders, density, by_scene, report):
                 names = [r for r in rooms.ROOMS if r and (r in here or r in there)]
                 summary = "AI thấy: " + "; ".join(
                     f"{r}: {here.count(r)} đoạn A-roll, {there.count(r)} cảnh B-roll" for r in names)
-                return planner.plan_rooms(t, views, here, found, there, scores, density), summary
+                return planner.plan_rooms(t, views, here, found, there, scores, density, gap=gap, min_len=min_len), summary
             scores = ai.texts([s[2] for s in segments]) @ broll.T
-            return planner.plan(t, segments, found, scores, density), ""
+            return planner.plan(t, segments, found, scores, density, gap=gap, min_len=min_len), ""

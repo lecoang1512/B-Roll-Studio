@@ -13,7 +13,7 @@ QPushButton#primary { background:#43e08b; border:0; color:#08150e; padding:12px 
 QPushButton#primary:disabled { background:#28533c; }
 QPushButton#step { background:transparent; border:0; color:#8b9197; padding:8px 18px; }
 QPushButton#step:checked { background:#1f3a2b; border:1px solid #43e08b; color:#43e08b; border-radius:16px; }
-QComboBox, QListWidget { background:#26292c; border:1px solid #363a3e; border-radius:8px; padding:7px 10px; }
+QComboBox, QListWidget, QDoubleSpinBox { background:#26292c; border:1px solid #363a3e; border-radius:8px; padding:7px 10px; }
 QSlider::groove:horizontal { height:4px; background:#2e3134; border-radius:2px; }
 QSlider::sub-page:horizontal { background:#43e08b; }
 QSlider::handle:horizontal { background:#fff; width:14px; margin:-5px 0; border-radius:7px; }

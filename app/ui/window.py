@@ -25,6 +25,7 @@ from app.ai.scenes import detect, smoothest
 import numpy as np
 from app.ai import catalog
 from app.ui.rooms_dialog import review_rooms, ROOMS
+from app.ui.media_panel import MediaPanel
 from app.media.join import join
 from app.render.xmeml import export_xml
 
@@ -88,7 +89,7 @@ class Window(QMainWindow):
              row(None, button("Sang bước dựng  →", lambda: self.go(1), "primary")))
         self.pages.widget(0).layout().addStretch()
 
-        self.view = QLabel(alignment=Qt.AlignCenter); self.view.setMinimumSize(480, 270)
+        self.view = QLabel(alignment=Qt.AlignCenter); self.view.setMinimumSize(320, 200)
         self.view.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.slider = QSlider(Qt.Horizontal)
         self.slider.valueChanged.connect(self.show_frame)
@@ -120,8 +121,14 @@ class Window(QMainWindow):
         left = QVBoxLayout(); left.addWidget(self.view, 1); left.addLayout(tools)
         left.addLayout(scrub); left.addLayout(track)
 
+        def seconds(low, high, value):
+            box = QDoubleSpinBox(); box.setRange(low, high); box.setSingleStep(0.5); box.setDecimals(1)
+            box.setValue(value); box.setSuffix(" giây"); return box
+        self.gap, self.min_len = seconds(0, 60, 3.0), seconds(1, 10, 2.5)
         auto = panel("✦  AUTO B-ROLL", label("Khớp theo", "muted"), self.match,
                      label("Mật độ", "muted"), self.density,
+                     label("Khoảng cách giữa 2 shot", "muted"), self.gap,
+                     label("Độ dài tối thiểu mỗi shot", "muted"), self.min_len,
                      button("Phân loại B-roll theo phòng", self.sort_rooms),
                      button("TẠO B-ROLL TỰ ĐỘNG", self.auto_broll, "primary"))
         manual = panel("✂  B-ROLL THỦ CÔNG",
@@ -135,7 +142,8 @@ class Window(QMainWindow):
         for w in [auto, manual]:
             col.addWidget(w)
         col.addStretch(); col.addWidget(button("Tiếp: Xuất  →", lambda: self.go(2)))
-        build = QHBoxLayout(); build.addLayout(left, 1); area = QScrollArea(); area.setWidget(self.side); area.setWidgetResizable(True)
+        self.media = MediaPanel(); self.media.insert.connect(self.insert_broll)
+        build = QHBoxLayout(); build.addWidget(self.media); build.addLayout(left, 1); area = QScrollArea(); area.setWidget(self.side); area.setWidgetResizable(True)
         area.setFrameShape(QFrame.NoFrame); area.setFixedWidth(308); area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         build.addWidget(area)
         page(build)
@@ -227,10 +235,16 @@ class Window(QMainWindow):
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Thêm thư mục B-roll")
         if folder and folder not in self.folders:
-            self.folders.append(folder); self.b_label.setText("\n".join(self.folders))
+            self.folders.append(folder); self.folders_changed()
 
     def clear_folders(self):
-        self.folders = []; self.b_label.setText("Chưa chọn")
+        self.folders = []; self.folders_changed()
+
+    def folders_changed(self):
+        self.b_label.setText("\n".join(self.folders) or "Chưa chọn")
+        self.media.set_folders(self.folders, self.t.a_roll if self.t else "")
+        if self.t:
+            self.t.folders = list(self.folders); self.autosave()
 
     def check_update(self):
         if not REPO:
@@ -285,12 +299,16 @@ class Window(QMainWindow):
 
     def add_b(self):
         path = self.pick() if self.t else ""
-        if not path:
+        if path:
+            self.insert_broll(path)
+
+    def insert_broll(self, path):
+        if not self.t:
             return
-        t, start = self.t, self.slider.value()
+        t, start, shortest = self.t, self.slider.value(), self.min_len.value()
         def find(report):
             report("Đang tìm đoạn mượt nhất", None)
-            length = min(int(3 * t.fps), t.length - start, int(probe(path)["duration"] * t.fps))
+            length = min(int(max(3, shortest) * t.fps), t.length - start, int(probe(path)["duration"] * t.fps))
             found = detect(path, images=False)
             best = min((smoothest(x, length / float(t.fps)) for x in found), key=lambda x: x[1], default=(0, 0))
             source = int(best[0] * t.fps)
@@ -346,6 +364,9 @@ class Window(QMainWindow):
         self.t, self.source_pcm, self.history, self.future = t, pcm, [], []
         self.project_path = path or library.new_path(t.a_roll)
         self.autosave(); self.refresh_projects()
+        if t.folders:
+            self.folders = list(t.folders)
+        self.folders_changed()
         self.retime(); self.a_label.setText(t.a_roll)
         self.slider.setValue(0); self.show_frame(0)
 
@@ -457,7 +478,7 @@ class Window(QMainWindow):
             return
         folders, exclude = list(self.folders), self.t.a_roll if self.t else ""
         self.run_job("Đang phân loại B-roll", lambda report: catalog.scan(folders, exclude, report),
-                     lambda r: review_rooms(self, *r))
+                     lambda r: (review_rooms(self, *r), self.media.set_rooms(r[0])))
 
     def fill_room(self):
         kind, i = (self.bar.selected if self.t else None) or (None, None)
@@ -470,6 +491,7 @@ class Window(QMainWindow):
         if not ok or not self.folders:
             return
         t, folders = self.t, list(self.folders)
+        gap, min_len = self.gap.value(), self.min_len.value()
         at, _, n = list(t.spans())[i]
         begin, end = float(t.seconds(at)), float(t.seconds(at + n))
         def work(report):
@@ -481,8 +503,10 @@ class Window(QMainWindow):
             inside = sum(c.length for c in t.broll)
             density = min((inside + 0.7 * n) / t.length, 1.0)
             return planner.plan_rooms(t, views, [room] * len(views), found, there,
-                                      np.ones((len(views), len(found))), density)
+                                      np.ones((len(views), len(found))), density,
+                                      gap=gap, min_len=min_len)
         def apply(items):
+            self.media.set_rooms(catalog.last)
             before = self.state()
             for clip, _, _ in items:
                 self.guard(lambda: t.add(clip))
@@ -502,9 +526,11 @@ class Window(QMainWindow):
         if QMessageBox.question(self, "Tải model", ask) != QMessageBox.Yes:
             return
         args = (self.t, list(self.folders), planner.DENSITY[self.density.currentText()], by_scene)
-        self.run_job("Đang chuẩn bị AI", lambda report: auto_broll(*args, report), self.review)
+        spacing = dict(gap=self.gap.value(), min_len=self.min_len.value())
+        self.run_job("Đang chuẩn bị AI", lambda report: auto_broll(*args, report, **spacing), self.review)
 
     def review(self, result):
+        self.media.set_rooms(catalog.last)
         items, summary = result
         if not items:
             return QMessageBox.information(self, "AI", "Không có cảnh nào đủ khớp.\n" + summary)

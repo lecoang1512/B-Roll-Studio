@@ -28,6 +28,16 @@ def hint(path: str):
                 return KEYWORDS[word]
     return None
 
+def bedroom_number(path: str):
+    """'ngu 2', 'phong_ngu3' trong tên file/thư mục -> số phòng ngủ."""
+    p = Path(path)
+    for name in (p.stem, p.parent.name):
+        plain = unicodedata.normalize("NFD", name.lower()).encode("ascii", "ignore").decode()
+        m = re.search(r"ngu[\s_-]*([1-9])(?!\d)", plain)
+        if m:
+            return int(m.group(1))
+    return None
+
 def crops(image: np.ndarray) -> list:
     """Cả khung, nửa trái, nửa phải: để người đứng giữa không che mất căn phòng."""
     w = image.shape[1]

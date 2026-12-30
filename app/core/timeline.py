@@ -23,6 +23,7 @@ class Timeline:
     width: int
     height: int
     broll: list[Clip] = field(default_factory=list)
+    folders: list = field(default_factory=list, compare=False)   # thư mục B-roll của dự án
     cuts: list = field(default_factory=list)   # [(frame nguồn A-roll, độ dài)]; rỗng = nguyên video
 
     @property

@@ -4,8 +4,10 @@ from app.core.timeline import Clip, Timeline
 
 DENSITY = {"Thấp": 0.2, "Vừa": 0.4, "Cao": 0.7}
 
-def plan_rooms(t: Timeline, views, here, found, there, scores, density: float, max_shot: float = 4.0):
+def plan_rooms(t: Timeline, views, here, found, there, scores, density: float, max_shot: float = 4.0,
+               gap: float = 2.0, min_len: float = 1.5):
     """Mỗi lần MC vào một phòng đều được chèn ít nhất 1 shot, sau đó mới thêm cho đủ mật độ."""
+    max_shot, space, shortest = max(max_shot, min_len + 1.5), int(gap * t.fps), int(min_len * t.fps)
     visits = []                                   # [đầu, cuối, phòng, [đoạn]]
     for i, (v, room) in enumerate(zip(views, here)):
         if visits and visits[-1][2] == room and abs(visits[-1][1] - v["start"]) < 0.5:
@@ -22,16 +24,22 @@ def plan_rooms(t: Timeline, views, here, found, there, scores, density: float, m
         options = [j for j, r in enumerate(there) if r == room]
         start = max(int((begin + 0.5) * t.fps), int(2 * t.fps))
         for c in sorted(taken, key=lambda c: c.start):
-            if c.start < start + int(1.5 * t.fps) and c.end + int(2 * t.fps) > start:
-                start = c.end + int(2 * t.fps)
-        room_end = min([int(end * t.fps), t.length] + [c.start for c in taken if c.start >= start])
+            if c.start - space < start + shortest and c.end + space > start:
+                start = c.end + space
+        if start >= int(end * t.fps):             # hết chỗ trong lượt MC ở phòng này
+            return False
+        room_end = min([max(int(end * t.fps), start + shortest), t.length]
+                       + [c.start - space for c in taken if c.start >= start])
+        if options:       # nhiều phòng ngủ: chỉ lấy đúng phòng trông giống nhất
+            near = found[max(options, key=lambda j: max(scores[i, j] for i in idx))].get("group")
+            options = [j for j in options if found[j].get("group") == near]
         for j in sorted(options, key=lambda j: (uses[j], -max(scores[i, j] for i in idx))):
             sc = found[j]
             want = min(int(max_shot * t.fps), room_end - start) / float(t.fps)
             best, edge = None, sc["start"]        # tìm phần chưa dùng của cảnh, lấy chỗ mượt nhất
             for a, b in sorted(spent[j]) + [(sc["end"], sc["end"])]:
                 size = min(want, a - edge - 1 / float(t.fps))
-                if size >= 1.5:
+                if size >= min_len:
                     part = {"start": edge, "end": a, "jitter": [s for s in sc.get("jitter", []) if edge <= s[0] < a]}
                     at, shake = smoothest(part, size)
                     if best is None or shake < best[0]:
@@ -58,9 +66,11 @@ def plan_rooms(t: Timeline, views, here, found, there, scores, density: float, m
     return sorted(result, key=lambda r: r[0].start)
 
 def plan(t: Timeline, segments, scenes, scores: np.ndarray, density: float,
-         threshold: float = 0.05, max_shot: float = 4.0):
+         threshold: float = 0.05, max_shot: float = 4.0,
+         gap: float = 0.0, min_len: float = 1.5):
     """scores[i, j] = độ khớp câu i với cảnh j. Trả về [(Clip, điểm, câu)]."""
     budget, used, taken, result = int(t.length * density), set(), list(t.broll), []
+    max_shot, space = max(max_shot, min_len + 1.5), int(gap * t.fps)
     pairs = sorted(((float(scores[i, j]), i, j) for i in range(len(segments))
                     for j in range(len(scenes))), reverse=True)
     done = set()
@@ -72,10 +82,10 @@ def plan(t: Timeline, segments, scenes, scores: np.ndarray, density: float,
         begin, end, text = segments[i]
         sc = scenes[j]
         start = max(int(begin * t.fps), int(3 * t.fps))     # giữ mặt người nói 3 giây đầu
-        length = min(int(min(end - begin, max_shot) * t.fps), int((sc["end"] - sc["start"]) * t.fps) - 1,
+        length = min(int(min(max(end - begin, min_len), max_shot) * t.fps), int((sc["end"] - sc["start"]) * t.fps) - 1,
                      t.length - int(3 * t.fps) - start, budget)
         source = int(np.ceil(smoothest(sc, length / float(t.fps))[0] * t.fps))
-        if length < int(1.5 * t.fps) or any(start < c.end and c.start < start + length for c in taken):
+        if length < int(min_len * t.fps) or any(start < c.end + space and c.start < start + length + space for c in taken):
             continue
         clip = Clip(sc["path"], start, length, source)
         taken.append(clip); used.add(j); done.add(i); budget -= length

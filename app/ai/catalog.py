@@ -7,6 +7,8 @@ from app.media.probe import probe
 VIDEO = {".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".m2ts", ".mxf"}
 STORE = Path.home() / "BRollStudio" / "rooms.json"
 _cache: dict = {}
+last: list = []      # kết quả quét gần nhất, cho bảng B-roll
+BED = "Phòng ngủ"
 
 def files(folders, exclude="") -> list[str]:
     found = (p for d in folders for p in sorted(Path(d).rglob("*")))
@@ -34,6 +36,25 @@ def cut(path: str) -> list[dict]:
             {**w, "path": path, "end": float(probe(path)["duration"])} for w in scenes.windows(path, 1e9)]
     return _cache[stamp]
 
+def number_bedrooms(found, same: float = 0.85) -> None:
+    """Các cảnh phòng ngủ trông khác nhau được đánh số 1, 2, 3."""
+    beds = [s for s in found if s["room"] == BED]
+    reps = {}
+    for s in beds:
+        if s["group"]:
+            reps.setdefault(s["group"], s["vector"])
+    for s in beds:
+        if s["group"]:
+            continue
+        best = max(reps, key=lambda g: float(s["vector"] @ reps[g]), default=None)
+        if best is None or float(s["vector"] @ reps[best]) < same:
+            best = max(reps, default=0) + 1
+            reps[best] = s["vector"]
+        s["group"] = best
+    if len(reps) < 2:
+        for s in beds:
+            s["group"] = None
+
 def scan(folders, exclude, report, ai=None):
     """(danh sách cảnh có 'room' và 'image', lỗi từng file)."""
     paths, found, bad = files(folders, exclude), [], []
@@ -53,5 +74,13 @@ def scan(folders, exclude, report, ai=None):
     for s, vector, room in zip(found, vectors, guess):
         k = key(s)
         s["vector"] = vector
-        s["room"] = (memory[k] or None) if k in memory else rooms.hint(s["path"]) or room
+        name = (memory[k] or None) if k in memory else rooms.hint(s["path"]) or room
+        s["group"] = None
+        if name and name.startswith(BED + " "):
+            name, s["group"] = BED, int(name.rsplit(" ", 1)[1])
+        elif k not in memory and name == BED:
+            s["group"] = rooms.bedroom_number(s["path"])
+        s["room"] = name
+    number_bedrooms(found)
+    last[:] = found
     return found, bad

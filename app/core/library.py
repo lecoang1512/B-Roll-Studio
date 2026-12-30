@@ -33,15 +33,20 @@ def rename(path: str, name: str) -> str:
     Path(path).rename(target)
     return str(target)
 
-def thumbnail(path: Path) -> str:
+def video_thumbnail(video) -> str:
     try:
-        video = Path(json.loads(Path(path).read_text(encoding="utf-8"))["a_roll"])
         out = ROOT.parent / "thumbs" / (hashlib.sha1(str(video).encode()).hexdigest()[:12] + ".jpg")
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(video), "-frames:v", "1",
                             "-vf", "scale=192:-2", str(out)], capture_output=True, timeout=20)
         return str(out)
+    except Exception:
+        return ""
+
+def thumbnail(path: Path) -> str:
+    try:
+        return video_thumbnail(json.loads(Path(path).read_text(encoding="utf-8"))["a_roll"])
     except Exception:
         return ""
 
