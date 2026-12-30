@@ -94,3 +94,17 @@ def test_gap_and_minimum_length(gap, min_len):
         clips = sorted((c for c, _, _ in items), key=lambda c: c.start)
         assert clips and all(c.length >= int(min_len * 30) for c in clips)
         assert all(b.start - a.end >= int(gap * 30) for a, b in zip(clips, clips[1:]))
+
+def test_shot_follows_what_presenter_is_standing_at():
+    t = Timeline("a", Fraction(30), 30 * 120, 64, 64)
+    views = [{"start": i * 4.0, "end": i * 4.0 + 4} for i in range(30)]
+    found = [{"path": p, "start": 0.0, "end": 300.0} for p in ("cong", "san")]
+    scores = np.array([[0.9, 0.3] if i < 15 else [0.3, 0.9] for i in range(30)])
+    scores[24:] = 0.3                                   # cuối: không có B-roll nào giống
+    items = planner.plan_rooms(t, views, ["Ngoại thất"] * 30, found, ["Ngoại thất"] * 2, scores, 0.9,
+                               gap=3, min_score=0.65)
+    assert items
+    for c, score, _ in items:
+        assert score >= 0.65 and c.start < 96 * 30
+        if c.end <= 60 * 30: assert c.path == "cong"
+        if c.start >= 60 * 30: assert c.path == "san"

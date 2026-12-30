@@ -23,7 +23,7 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
 from app.ai.scenes import detect, smoothest
 import numpy as np
-from app.ai import catalog
+from app.ai import catalog, models, rooms, scenes
 from app.ui.rooms_dialog import review_rooms, ROOMS
 from app.ui.media_panel import MediaPanel
 from app.media.join import join
@@ -125,10 +125,12 @@ class Window(QMainWindow):
             box = QDoubleSpinBox(); box.setRange(low, high); box.setSingleStep(0.5); box.setDecimals(1)
             box.setValue(value); box.setSuffix(" giây"); return box
         self.gap, self.min_len = seconds(0, 60, 3.0), seconds(1, 10, 2.5)
+        self.similar = QSpinBox(); self.similar.setRange(0, 95); self.similar.setValue(65); self.similar.setSuffix(" %")
         auto = panel("✦  AUTO B-ROLL", label("Khớp theo", "muted"), self.match,
                      label("Mật độ", "muted"), self.density,
                      label("Khoảng cách giữa 2 shot", "muted"), self.gap,
                      label("Độ dài tối thiểu mỗi shot", "muted"), self.min_len,
+                     label("Độ giống cảnh tối thiểu (cao = khắt khe)", "muted"), self.similar,
                      button("Phân loại B-roll theo phòng", self.sort_rooms),
                      button("TẠO B-ROLL TỰ ĐỘNG", self.auto_broll, "primary"))
         manual = panel("✂  B-ROLL THỦ CÔNG",
@@ -495,15 +497,19 @@ class Window(QMainWindow):
         at, _, n = list(t.spans())[i]
         begin, end = float(t.seconds(at)), float(t.seconds(at + n))
         def work(report):
-            found, _ = catalog.scan(folders, t.a_roll, report)
-            views = [{"start": begin + k, "end": min(begin + k + 4, end)} for k in range(0, int(end - begin), 4)]
+            ai = models.Embedder()
+            found, _ = catalog.scan(folders, t.a_roll, report, ai)
+            report("Đang so khung hình A-roll...", 0.9)
+            views = [{**v, "start": a, "end": b} for v in scenes.windows(t.a_roll)
+                     for a, b in t.to_timeline(v["start"], v["end"]) if a < end - 1 and b > begin + 1]
+            query = ai.images([part for v in views for part in rooms.crops(v["image"])])
             there = [s["room"] for s in found]
             if room not in there:
                 raise ValueError(f"Chưa có cảnh B-roll nào gán là {room}. Bấm “Phân loại B-roll theo phòng”.")
             inside = sum(c.length for c in t.broll)
             density = min((inside + 0.7 * n) / t.length, 1.0)
             return planner.plan_rooms(t, views, [room] * len(views), found, there,
-                                      np.ones((len(views), len(found))), density,
+                                      (query @ np.stack([s["vector"] for s in found]).T).reshape(len(views), 3, -1).max(1), density,
                                       gap=gap, min_len=min_len)
         def apply(items):
             self.media.set_rooms(catalog.last)
@@ -526,7 +532,7 @@ class Window(QMainWindow):
         if QMessageBox.question(self, "Tải model", ask) != QMessageBox.Yes:
             return
         args = (self.t, list(self.folders), planner.DENSITY[self.density.currentText()], by_scene)
-        spacing = dict(gap=self.gap.value(), min_len=self.min_len.value())
+        spacing = dict(gap=self.gap.value(), min_len=self.min_len.value(), min_score=self.similar.value() / 100)
         self.run_job("Đang chuẩn bị AI", lambda report: auto_broll(*args, report, **spacing), self.review)
 
     def review(self, result):
